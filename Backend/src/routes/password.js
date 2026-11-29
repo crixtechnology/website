@@ -7,7 +7,7 @@ const { isValidEmail } = require("../utils/validators");
 const { respondNoEarlierThan } = require("../utils/authTiming");
 const { issueOtp, verifyOtp, clearOtps, PURPOSES, OTP_TTL_MS } = require("../utils/otp");
 const { decryptPassword } = require("../utils/passwordVault");
-const { ensureDefaultPassword } = require("../utils/accounts");
+const { ensureDefaultPassword, publicUser } = require("../utils/accounts");
 const { sendOtpEmail, sendPasswordChangedEmail } = require("../utils/mailer");
 
 // Mounted at /api/auth (app.js), alongside routes/auth.js.
@@ -65,7 +65,9 @@ router.post("/forgot-password", forgotLimiter, async (req, res, next) => {
     }
 
     const workStartedAt = Date.now();
-    const user = await prisma.user.findUnique({ where: { email: normalized } });
+    const found = await prisma.user.findUnique({ where: { email: normalized } });
+    // A sign-up still waiting for its code isn't an account yet: finish it instead.
+    const user = found && !found.signupPending ? found : null;
     if (user) {
       const issued = await issueOtp(user.id, PURPOSES.RESET);
       if (issued.code) {
@@ -98,7 +100,8 @@ router.post("/reset-password", resetLimiter, async (req, res, next) => {
     if (problem) return res.status(400).json({ ok: false, error: problem });
 
     const workStartedAt = Date.now();
-    const user = await prisma.user.findUnique({ where: { email: normalized } });
+    const found = await prisma.user.findUnique({ where: { email: normalized } });
+    const user = found && !found.signupPending ? found : null;
     const valid = user ? await verifyOtp(user.id, PURPOSES.RESET, otp) : false;
     if (!user || !valid) {
       return respondNoEarlierThan(workStartedAt, () => res.status(400).json({ ok: false, error: BAD_CODE }));
@@ -113,6 +116,8 @@ router.post("/reset-password", resetLimiter, async (req, res, next) => {
         // and can never be shown again.
         defaultPasswordEnc: null,
         mustChangePassword: false,
+        // The code came to this inbox: the email is confirmed (Google sign-in can link).
+        emailVerifiedAt: user.emailVerifiedAt || new Date(),
         // Sign every device out: whoever knew the old password (or had the
         // account open) has to log in again with the new one.
         activeSessionId: null,
@@ -227,6 +232,54 @@ router.post("/password/reveal/verify", requireAuth, revealLimiter, async (req, r
     // The one place a plaintext password leaves the server: never cache it.
     res.set("Cache-Control", "no-store");
     res.json({ ok: true, password });
+  } catch (e) {
+    next(e);
+  }
+});
+
+// ---------- "Confirm your email" (Profile) ----------
+// For an older account made from the login form before sign-up asked for an
+// emailed code: proving the address once lets Google sign-in be linked to it.
+const verifyEmailLimiter = limiter(10);
+
+router.post("/verify-email/send", requireAuth, verifyEmailLimiter, async (req, res, next) => {
+  try {
+    const user = await prisma.user.findUnique({ where: { id: req.user.sub } });
+    if (!user) return res.status(404).json({ ok: false, error: "User not found" });
+    if (user.emailVerifiedAt) return res.json({ ok: true, verified: true, message: "Your email is already confirmed." });
+    const issued = await issueOtp(user.id, PURPOSES.VERIFY_EMAIL);
+    if (!issued.code) {
+      return res.status(429).json({ ok: false, error: `A code was sent a moment ago. You can request another in ${issued.wait}s.` });
+    }
+    let sent;
+    try {
+      sent = await sendOtpEmail({ to: user.email, name: user.name, code: issued.code, purpose: PURPOSES.VERIFY_EMAIL, ttlMinutes: OTP_MINUTES });
+    } catch (mailErr) {
+      console.error("[password] confirm-email code failed:", mailErr.message);
+      sent = { sent: false };
+    }
+    if (!sent.sent && !sent.dev) {
+      await prisma.emailOtp.deleteMany({ where: { userId: user.id, purpose: PURPOSES.VERIFY_EMAIL } });
+      return res.status(503).json({ ok: false, error: "We couldn't send the verification email right now. Please try again in a bit." });
+    }
+    res.json({ ok: true, message: `We've emailed a 6-digit code to ${user.email}. It expires in ${OTP_MINUTES} minutes.` });
+  } catch (e) {
+    next(e);
+  }
+});
+
+router.post("/verify-email", requireAuth, verifyEmailLimiter, async (req, res, next) => {
+  try {
+    const user = await prisma.user.findUnique({ where: { id: req.user.sub } });
+    if (!user) return res.status(404).json({ ok: false, error: "User not found" });
+    if (!user.emailVerifiedAt) {
+      if (!(await verifyOtp(user.id, PURPOSES.VERIFY_EMAIL, (req.body || {}).otp))) {
+        return res.status(400).json({ ok: false, error: BAD_CODE });
+      }
+      await prisma.user.update({ where: { id: user.id }, data: { emailVerifiedAt: new Date() } });
+    }
+    const fresh = await prisma.user.findUnique({ where: { id: user.id } });
+    res.json({ ok: true, user: publicUser(fresh) });
   } catch (e) {
     next(e);
   }

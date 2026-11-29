@@ -228,16 +228,22 @@ describe("Google accounts get a starter password they can view after an OTP", ()
     expect(again.body.code).toBe("NOT_REVEALABLE");
   });
 
-  it("leaves a password account that links Google alone, and can't reveal a self-chosen password", async () => {
+  it("won't link Google to a password account whose email was never confirmed", async () => {
+    // The login form used to make accounts without proving the email: Google
+    // waits until the owner confirms it (emailVerification.test.js covers how).
     const pw = await makeUser("linkme@example.com", "MyRealPassword1");
     mockVerifyIdToken.mockResolvedValue(googleProfile("linkme@example.com", "g-2"));
     const res = await request(app).post("/api/auth/google").send({ credential: "tok", ageConfirmed: true });
-    expect(res.body.user).toMatchObject({ hasPassword: true, hasDefaultPassword: false, isGoogleAccount: true });
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe("CONFIRM_EMAIL_FIRST");
     const row = await prisma.user.findUnique({ where: { id: pw.id } });
     expect(row.passwordHash).toEqual(pw.passwordHash);
-    const reveal = await request(app).post("/api/auth/password/reveal/request").set(auth(res.body.token));
-    expect(reveal.status).toBe(400);
-    expect(reveal.body.code).toBe("NOT_REVEALABLE");
+    expect(row.googleId).toBeNull();
+  });
+
+  it("answers 400, not 500, when login is sent something that isn't text", async () => {
+    const bad = await request(app).post("/api/auth/login").send({ email: { a: 1 }, password: 12345678 });
+    expect(bad.status).toBe(400);
   });
 
   it("gives an older Google-only account (no password yet) one on its next Google sign-in", async () => {

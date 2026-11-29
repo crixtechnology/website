@@ -1987,6 +1987,9 @@ export function AuthModal() {
   // { via: "google", credential } (Google's ID token, sent again on agreeing).
   const [agree, setAgree] = useState(null);
   const creating = !!agree;
+  // After "I agree" for an email sign-up: the 6-digit code emailed to that
+  // address, which finishes the account (routes/auth.js createFromLogin).
+  const [signupCode, setSignupCode] = useState(null); // null | the code typed so far
   const [status, setStatus] = useState("");
   const [statusKind, setStatusKind] = useState("error");
   const [loading, setLoading] = useState(false);
@@ -2017,6 +2020,7 @@ export function AuthModal() {
       setResendIn(0);
       setForm({ email: "", password: "" });
       setAgree(null);
+      setSignupCode(null);
       setStatus("");
       setStatusKind("error");
       setLoading(false);
@@ -2027,7 +2031,7 @@ export function AuthModal() {
   useModalEscape(!!authModal, closeAuthModal);
 
   const switchMode = (m) => {
-    setMode(m); setStatus(""); setStatusKind("error"); setAgree(null); fields.reset();
+    setMode(m); setStatus(""); setStatusKind("error"); setAgree(null); setSignupCode(null); fields.reset();
     if (m === "forgot") { setResetStep(1); setReset({ otp: "", password: "", confirm: "" }); setResendIn(0); }
   };
 
@@ -2192,13 +2196,80 @@ export function AuthModal() {
       const domain = await emailCheck.verify();
       if (domain && !domain.valid) { setLoading(false); setStatus(domain.error); return; }
       res = await login(form.email.trim(), form.password, { createAccount: true, ageConfirmed: true });
+      // The account is started: now the code we emailed to that address.
+      if (res.code === "VERIFY_EMAIL") {
+        setLoading(false);
+        setSignupCode("");
+        setResendIn(Number(res.resendIn) || 60);
+        setStatusKind("info");
+        setStatus(res.error);
+        return;
+      }
     }
     setLoading(false);
     finishAuth(res, "Could not create your account.");
   };
 
+  // The emailed code: finishes the account and logs in.
+  const submitSignupCode = async (e) => {
+    if (e) e.preventDefault();
+    if (loading) return;
+    const code = String(signupCode || "").trim();
+    setStatusKind("error");
+    if (!/^\d{6}$/.test(code)) { setStatus("Enter the 6-digit code from your email."); return; }
+    setLoading(true);
+    setStatus("");
+    const res = await login(form.email.trim(), form.password, { createAccount: true, ageConfirmed: true, code });
+    setLoading(false);
+    finishAuth(res, "Could not create your account.");
+  };
+
+  // "Resend code": starts the sign-up again, which emails a new code.
+  const resendSignupCode = async () => {
+    if (loading || resendIn > 0) return;
+    setLoading(true);
+    setStatus("");
+    const res = await login(form.email.trim(), form.password, { createAccount: true, ageConfirmed: true });
+    setLoading(false);
+    setResendIn(Number(res.resendIn) || 60);
+    setStatusKind(res.code === "VERIFY_EMAIL" ? "info" : "error");
+    setStatus(res.error || "Could not send a new code.");
+  };
+
   // Back from the "I agree" popup to the form, to fix the email or use another.
-  const cancelCreate = () => { setAgree(null); setStatus(""); setForm((f) => ({ ...f, password: "" })); };
+  const cancelCreate = () => { setAgree(null); setSignupCode(null); setStatus(""); setForm((f) => ({ ...f, password: "" })); };
+
+  if (mode === "login" && agree && signupCode !== null) {
+    return (
+      <div className="modal-backdrop" onClick={closeAuthModal}>
+        <div className="modal-box agree-modal" role="dialog" aria-modal="true" aria-labelledby="auth-modal-title" onClick={(e) => e.stopPropagation()}>
+          <button className="modal-close" onClick={closeAuthModal} aria-label="Close">✕</button>
+          <span className="eyebrow">Almost done</span>
+          <h3 id="auth-modal-title" style={{ margin: "10px 0 8px" }}>Check your email</h3>
+          <p className="form-note" style={{ marginTop: 0 }}>
+            Enter the 6-digit code we sent to <b>{form.email.trim()}</b> to finish creating your account.
+            It can take a minute to arrive — check your spam folder too.
+          </p>
+          <form onSubmit={submitSignupCode}>
+            <div className="field"><label htmlFor="auth-signup-code">6-digit code</label>
+              <input id="auth-signup-code" value={signupCode} onChange={(e) => { setSignupCode(e.target.value.replace(/\D/g, "").slice(0, 6)); setStatus(""); }}
+                placeholder="123456" inputMode="numeric" pattern="[0-9]*" maxLength={6} autoComplete="one-time-code" autoFocus disabled={loading} /></div>
+            <Alert inline kind={statusKind}>{status}</Alert>
+            <button type="submit" className="btn btn-solid" style={{ width: "100%" }} disabled={loading}>
+              {loading ? "Please wait…" : "Create my account"}
+            </button>
+          </form>
+          <p className="form-note" style={{ marginTop: 14 }}>
+            <button type="button" className="link-btn" disabled={loading || resendIn > 0} onClick={resendSignupCode}>
+              {resendIn > 0 ? `Resend code in ${resendIn}s` : "Resend code"}
+            </button>
+            {" · "}
+            <button type="button" className="link-btn" disabled={loading} onClick={cancelCreate}>Use a different email</button>
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   if (mode === "login" && agree) {
     return (
@@ -2210,7 +2281,7 @@ export function AuthModal() {
           <p className="form-note" style={{ marginTop: 0 }}>
             {agree.via === "google"
               ? "There's no Crix account for this Google account yet. Agree below and we'll create it and sign you in."
-              : <>There's no account for <b>{form.email.trim()}</b> yet. Agree below and we'll create it with the password you entered and log you in.</>}
+              : <>There's no account for <b>{form.email.trim()}</b> yet. Agree below and we'll email you a 6-digit code to confirm it's your address, then create the account with the password you entered.</>}
           </p>
           <div className="agree-box">
             <span className="agree-box-title">By creating an account, I confirm that:</span>
@@ -2301,7 +2372,7 @@ export function AuthModal() {
                 <button type="button" className="link-btn" style={{ marginTop: 6, fontSize: ".82rem" }}
                   onClick={() => switchMode("forgot")}>Forgot password?</button>
               </div>
-              <p className="form-note" style={{ marginTop: 0 }}>New to Crix? Enter your email and choose a password (at least 8 characters) — we'll create your account.</p>
+              <p className="form-note" style={{ marginTop: 0 }}>New to Crix? Enter your email and choose a password (at least 8 characters) — we'll email you a code to confirm it and create your account.</p>
             </>
           )}
           <Alert inline kind={statusKind}>{status}</Alert>

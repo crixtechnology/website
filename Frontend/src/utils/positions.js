@@ -93,6 +93,12 @@ export function stipendInfo(item) {
   return { amount: text, per, months, trainingMonths };
 }
 
+// "Starts on" is an estimate of when a batch begins. A price typed there by
+// mistake would show the full fee the card masks for logged-out visitors, so
+// one that names a price is left out (the server now refuses those too).
+export const looksLikePrice = (text) => /₹|\brs\.?\s*\d|\binr\b/i.test(String(text || ""));
+const startsOnText = (text) => (looksLikePrice(text) ? "" : text);
+
 // `opts.stipendStrip`: the caller draws the stipend itself (StipendStrip), so
 // the Stipend and Training period rows are left out of the facts.
 export const programFacts = (item, opts = {}) => [
@@ -104,7 +110,7 @@ export const programFacts = (item, opts = {}) => [
   ["Mode", item.mode],
   // Training + Internship programs only (Admin's switch, on unless turned off).
   ["Lectures", item.liveRecordedLectures === true && "Live + Recorded available"],
-  ["Starts on", item.startsOn || item.startingFrom],
+  ["Starts on", startsOnText(item.startsOn || item.startingFrom)],
   // Extras only some Training + Internship programs include (Admin switches).
   ["Also includes", [item.joiningKit && "Joining kit", item.linkedinRecognition && "LinkedIn recognition"].filter(Boolean).join(" · ")],
 ].filter(([, v]) => v);

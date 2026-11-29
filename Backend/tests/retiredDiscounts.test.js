@@ -11,6 +11,7 @@ jest.mock("../src/utils/mailer", () => ({
   sendWelcomeEmail: jest.fn(async () => ({})),
   sendWalletCreditEmail: jest.fn(async () => ({})),
   sendSignupBonusEmail: jest.fn(async () => ({})),
+  sendOtpEmail: jest.fn(async () => ({ sent: true })),
 }));
 
 let app, prisma, adminToken;

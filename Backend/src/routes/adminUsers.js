@@ -25,9 +25,10 @@ const SAFE_FIELDS = {
 router.get("/admin/users", requireAdmin, async (req, res, next) => {
   try {
     const q = queryText(req.query.q);
+    // A sign-up still waiting for its emailed code isn't an account yet.
     const where = q
-      ? { OR: [{ name: { contains: q } }, { email: { contains: q } }, { phone: { contains: q } }] }
-      : {};
+      ? { signupPending: false, OR: [{ name: { contains: q } }, { email: { contains: q } }, { phone: { contains: q } }] }
+      : { signupPending: false };
     const users = await prisma.user.findMany({ where, select: SAFE_FIELDS, orderBy: { createdAt: "desc" } });
     res.json({ ok: true, users: serialize(users) });
   } catch (e) {

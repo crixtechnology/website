@@ -2,6 +2,7 @@ const request = require("supertest");
 jest.mock("../src/utils/mailer", () => ({ ...jest.requireActual("../src/utils/mailer"), sendWelcomeEmail: jest.fn(async () => ({ sent: true })) }));
 const mailer = require("../src/utils/mailer");
 const { setupTestDb, teardownTestDb } = require("./testDb");
+const { signUp } = require("./helpers/newStudent");
 
 // The site has no separate sign-up form: /auth/login with an email that has no
 // account offers to create one (routes/auth.js createFromLogin). Its own file
@@ -34,7 +35,7 @@ describe("creating an account from the login form", () => {
   });
 
   it("creates the account with that password, a placeholder name and a pending profile", async () => {
-    const res = await login({ email: "rahul.sharma99@example.com", password: "a-real-password", createAccount: true, ageConfirmed: true });
+    const res = await signUp(app, { email: "rahul.sharma99@example.com", password: "a-real-password" });
     expect(res.status).toBe(201);
     expect(res.body.created).toBe(true);
     expect(res.body.token).toEqual(expect.any(String));
@@ -58,7 +59,7 @@ describe("creating an account from the login form", () => {
   });
 
   it("clears the pending flag only when the owner confirms a name in Profile", async () => {
-    const res = await login({ email: "fresh-three@example.com", password: "a-real-password", createAccount: true, ageConfirmed: true });
+    const res = await signUp(app, { email: "fresh-three@example.com", password: "a-real-password" });
     const patch = (body) => request(app).patch("/api/auth/me").set("Authorization", `Bearer ${res.body.token}`).send(body);
     // Sending the placeholder back unchanged (e.g. an old page) doesn't count as confirming it.
     const echoed = await patch({ name: "Fresh Three", phone: "9876500003" });
@@ -70,7 +71,7 @@ describe("creating an account from the login form", () => {
   });
 
   it("also clears it when a different name is saved", async () => {
-    const res = await login({ email: "fresh-four@example.com", password: "a-real-password", createAccount: true, ageConfirmed: true });
+    const res = await signUp(app, { email: "fresh-four@example.com", password: "a-real-password" });
     const saved = await request(app).patch("/api/auth/me").set("Authorization", `Bearer ${res.body.token}`).send({ name: "Meera Iyer" });
     expect(saved.body.user.profilePending).toBe(false);
   });

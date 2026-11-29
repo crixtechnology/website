@@ -252,7 +252,7 @@ export const trainingStages = [
     title: "Training + Internship",
     desc: "Mentored, fully virtual training on real tasks, on the track and length you pick. Enroll and pay online from the program's card — it opens in My Dashboard the moment you've paid.",
     points: ["Offer letter", "Training certificate", "Letter of Recommendation (LOR)", "Mentor support throughout", "Real project tasks", "Learn from industry experts", "A resume boost"],
-    facts: ["1 · 2 · 3 · 6 months", "Pay online · wallet credit applies"],
+    facts: ["3 · 6 months · BCA Special (120 hrs)", "Pay online · wallet credit applies"],
   },
   {
     tag: "Extras · Some programs",
@@ -469,7 +469,7 @@ By applying, you confirm that you meet the eligibility criteria.`,
       },
       {
         title: "3. User Accounts & Registration",
-        content: `To join a training program or access its live classes and recorded lectures, you must have an account. You create one by logging in with a valid email address and a password of your choice (an email with no account yet gets a new account, after you confirm), or by signing in with your Google account. Before you buy anything, you must add your full name and phone number to your profile. You agree to:
+        content: `To join a training program or access its live classes and recorded lectures, you must have an account. You create one by logging in with a valid email address and a password of your choice (an email with no account yet gets a new account once you confirm and enter the 6-digit code we send to that address, which shows the address is yours), or by signing in with your Google account. Google sign-in can be used with an account created with an email and password only after that account's email address has been confirmed. Before you buy anything, you must add your full name and phone number to your profile. You agree to:
 • Provide accurate, current, and complete information in your account and profile
 • Keep your password confidential and not share your account with anyone else
 • Notify us immediately of any unauthorized use of your account

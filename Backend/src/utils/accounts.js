@@ -16,6 +16,9 @@ function publicUser(user) {
     hasPassword: !!user.passwordHash,
     hasDefaultPassword: !!user.defaultPasswordEnc,
     isGoogleAccount: !!user.googleId,
+    // Proved the email is theirs (sign-up code, password reset, Google or
+    // Profile's "Confirm your email"); Google sign-in needs it (routes/auth.js).
+    emailVerified: !!user.emailVerifiedAt,
     mustChangePassword: !!user.mustChangePassword,
     profilePending: !!user.profilePending,
     education: {
@@ -126,4 +129,26 @@ async function ensureDefaultPassword(user) {
   return prisma.user.findUnique({ where: { id: user.id } });
 }
 
-module.exports = { publicUser, ensureDefaultPassword, profileMissing, rejectIfProfileIncomplete, nameFromEmail, SEMESTERS, educationMissing, educationData };
+// Finishing a login-form sign-up that was still waiting for its emailed code
+// with Google instead. Whoever typed the waiting password may not own the
+// email; Google proves the owner does, so that password is replaced with a
+// fresh starter one (shown in Profile after an emailed code) and any session
+// is ended. The address now counts as confirmed.
+async function secureOnGoogleLink(user, googleId) {
+  const plain = generateDefaultPassword();
+  const passwordHash = await bcrypt.hash(plain, 10);
+  return prisma.user.update({
+    where: { id: user.id },
+    data: {
+      googleId,
+      emailVerifiedAt: new Date(),
+      passwordHash,
+      defaultPasswordEnc: encryptPassword(plain),
+      mustChangePassword: false,
+      activeSessionId: null,
+      activeSessionLastSeenAt: null,
+    },
+  });
+}
+
+module.exports = { publicUser, ensureDefaultPassword, secureOnGoogleLink, profileMissing, rejectIfProfileIncomplete, nameFromEmail, SEMESTERS, educationMissing, educationData };

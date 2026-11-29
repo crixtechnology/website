@@ -1,4 +1,5 @@
 const request = require("supertest");
+const { signUp } = require("./helpers/newStudent");
 const { setupTestDb, teardownTestDb } = require("./testDb");
 
 // Users must be 16+, and anyone under 18 needs a parent's or guardian's
@@ -26,7 +27,7 @@ describe("age confirmation when an account is created", () => {
   });
 
   it("creates the account once it's confirmed, and records when", async () => {
-    const res = await request(app).post("/api/auth/login").send({ ...form, ageConfirmed: true });
+    const res = await signUp(app, { email: form.email, password: form.password });
     expect(res.status).toBe(201);
     expect((await prisma.user.findUnique({ where: { email: form.email } })).ageConfirmedAt).toBeInstanceOf(Date);
   });

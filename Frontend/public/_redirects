@@ -13,6 +13,8 @@
 /payment           /training-internship  301
 /ambassador        /                     301
 /bca-internships   /free-internships     301
+/terms            /terms-of-service     301
+/privacy          /privacy-policy       301
 
 # App-only pages (logged-in areas): the app with a 200, not the 404 page.
 /dashboard    /app  200

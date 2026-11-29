@@ -110,6 +110,8 @@ describe("rich course content", () => {
     expect(cleared.body.course).toMatchObject({ group: "MERN Stack", startingFrom: "" });
     const none = await create({});
     expect(none.body.course).toMatchObject({ group: "", startingFrom: "" });
+    // A price there would show the full fee to logged-out visitors.
+    for (const price of ["₹4,999", "Rs 4999", "INR 4999"]) expect((await create({ startingFrom: price })).status).toBe(400);
     expect((await create({ startingFrom: 5 })).status).toBe(400);
   });
 

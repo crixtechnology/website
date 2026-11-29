@@ -140,7 +140,7 @@ export const FAQ_TOPICS = [
     id: "account", icon: "👤", label: "Account & login",
     faqs: [
       { id: "a-create", q: "How do I create an account?", k: "signup sign up register create account google email",
-        a: "Open Log in and enter your email and a password. If the email is new, we ask you to confirm and your account is created with that password — or choose “Continue with Google”. Then add your full name and phone number in Profile; you need them before buying anything. Use a permanent, valid email — disposable or temporary emails aren't accepted.\nYou need to be at least 16; if you're 16 or 17, a parent or guardian must agree to you using Crix Technology — you confirm this with a tick box when your account is created." },
+        a: "Open Log in and enter your email and a password. If the email is new, we ask you to confirm, email a 6-digit code to that address, and create your account with that password once you enter it — or choose “Continue with Google”. An older account made with an email and password can use Google sign-in after you confirm its email in Profile. Then add your full name and phone number in Profile; you need them before buying anything. Use a permanent, valid email — disposable or temporary emails aren't accepted.\nYou need to be at least 16; if you're 16 or 17, a parent or guardian must agree to you using Crix Technology — you confirm this with a tick box when your account is created." },
       { id: "a-forgot", q: "I forgot my password", k: "forgot reset password code otp login cannot working",
         a: "On the Log in box choose “Forgot password” and we'll email you a code. If the code doesn't arrive, call our Training + Internship team and we'll reset it for you.",
         dept: "programs" },

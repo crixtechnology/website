@@ -312,15 +312,16 @@ export async function verifyPayment({ razorpay_order_id, razorpay_payment_id, ra
 // ---------- Auth (unified — students and admins both use these) ----------
 // One login for everyone. For an email with no account the server answers
 // code NEW_ACCOUNT; sending again with { createAccount: true, ageConfirmed: true }
-// creates it with this password.
-export async function login(email, password, { createAccount = false, ageConfirmed = false } = {}) {
+// starts it with this password and emails a 6-digit code (answer VERIFY_EMAIL);
+// sending that once more with { code } finishes the account and logs in.
+export async function login(email, password, { createAccount = false, ageConfirmed = false, code = "" } = {}) {
   if (!API) return { ok: false, error: "Backend not configured yet." };
   try {
     const res = await fetch(`${API}/auth/login`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(createAccount
-        ? { email, password, createAccount: true, ageConfirmed: ageConfirmed === true }
+        ? { email, password, createAccount: true, ageConfirmed: ageConfirmed === true, ...(code ? { code } : {}) }
         : { email, password }),
     });
     const data = await res.json();
@@ -441,6 +442,14 @@ export const requestPasswordReveal = () =>
 
 export const verifyPasswordReveal = (otp) =>
   authPost("/auth/password/reveal/verify", { otp }, "Could not verify the code right now.");
+
+// "Confirm your email" (Profile): emails a code to the account's address, then
+// confirming it lets Google sign-in be used with the account.
+export const requestEmailConfirm = () =>
+  authPost("/auth/verify-email/send", {}, "Could not send the code right now. Please try again.");
+
+export const confirmEmail = (otp) =>
+  authPost("/auth/verify-email", { otp }, "Could not confirm your email right now.");
 
 // ---------- Student: delete my account (Profile page; DPDP Act 2023 erasure) ----------
 export async function getDeletionSummary() {
