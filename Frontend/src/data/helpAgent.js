@@ -238,7 +238,7 @@ function applyReply(state, ctx) {
     return { text: "Send us your requirements from the Services page (or the contact form). Our IT team replies, sets up a quick call, and shares a plan and quote.", links: [{ to: "/services", label: "Services page" }] };
   }
   return {
-    text: `• On the Training + Internship page, pick a duration (3 months, 6 months or BCA Special — 120 hours) and choose a program\n• Tap “Enroll now” and log in (a new email gets an account)\n• Pay the training fee securely with Razorpay (training is paid, not free) — your wallet credit comes off\n• Your training opens in My Dashboard once the payment is confirmed. Want to talk first? Call / WhatsApp our Training + Internship team${profileNote}`,
+    text: `• On the Training + Internship page, pick a duration (3 months, 6 months or BCA Special — 120 hours) and choose a program\n• Tap “Enroll now” and log in (a new email gets an account — enter the 6-digit code we email you)\n• Pay the training fee securely with Razorpay (training is paid, not free) — your wallet credit comes off\n• Your training opens in My Dashboard once the payment is confirmed. Want to talk first? Call / WhatsApp our Training + Internship team${profileNote}`,
     links: [{ to: "/training-internship", label: "Training + Internship" }, { to: "/dashboard", label: "My Dashboard" }, ...(missing ? [{ to: "/profile", label: "Complete your profile" }] : [])],
     dept: "programs",
   };

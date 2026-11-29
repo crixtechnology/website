@@ -186,6 +186,28 @@ describe("login popup — one form that logs in or creates the account", () => {
     expect(value.closeAuthModal).toHaveBeenCalled();
   });
 
+  it("after 'I agree', asks for the emailed code and finishes the account with it", async () => {
+    const value = ctx();
+    value.login.mockResolvedValueOnce({ ok: false, code: "NEW_ACCOUNT", error: "There's no account with this email yet." });
+    await renderModal(value);
+    await fillLogin();
+    await submit(q("#auth-password").closest("form"));
+    value.login.mockResolvedValueOnce({ ok: false, code: "VERIFY_EMAIL", resendIn: 60, error: "We've emailed a 6-digit code to new@example.com." });
+    await act(async () => { agreeButton().click(); });
+    expect(container.textContent).toContain("Check your email");
+    expect(container.textContent).toContain("Resend code in");
+    expect(value.closeAuthModal).not.toHaveBeenCalled();
+    // A short code is caught on the form.
+    await type("#auth-signup-code", "12");
+    await submit(q("#auth-signup-code").closest("form"));
+    expect(container.textContent).toContain("Enter the 6-digit code");
+    value.login.mockResolvedValueOnce({ ok: true, created: true, token: "t", user: { name: "New", profilePending: true } });
+    await type("#auth-signup-code", "123456");
+    await submit(q("#auth-signup-code").closest("form"));
+    expect(value.login).toHaveBeenLastCalledWith("new@example.com", "a-long-password", { createAccount: true, ageConfirmed: true, code: "123456" });
+    expect(value.closeAuthModal).toHaveBeenCalled();
+  });
+
   it("asks for a longer password before offering to create the account", async () => {
     const value = ctx();
     value.login.mockResolvedValueOnce({ ok: false, code: "NEW_ACCOUNT", error: "There's no account with this email yet." });

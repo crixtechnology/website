@@ -10,7 +10,8 @@ const { isValidEmail, isValidPhone } = require("../utils/validators");
 const { emailDomainError } = require("../utils/emailDomain");
 const { signToken: signJwt } = require("../utils/jwt");
 const { hasLiveSession } = require("../utils/sessionPolicy");
-const { sendWelcomeEmail } = require("../utils/mailer");
+const { sendWelcomeEmail, sendOtpEmail } = require("../utils/mailer");
+const { issueOtp, verifyOtp, PURPOSES, OTP_TTL_MS } = require("../utils/otp");
 const { getCareerSettings } = require("../utils/careerSettings");
 const { respondNoEarlierThan } = require("../utils/authTiming");
 const { publicUser, ensureDefaultPassword, secureOnGoogleLink, nameFromEmail, educationData } = require("../utils/accounts");
@@ -42,6 +43,12 @@ const authLimiter = rateLimit({
   limit: 20,
   standardHeaders: true,
   legacyHeaders: false,
+  // A login that worked (200/201) doesn't use up the budget, so a family or
+  // a college lab sharing one IP isn't locked out by its own successful
+  // logins. Failures still count, and so does every sign-up code sent (202),
+  // so neither password guessing nor code-email spam gets more room.
+  skipSuccessfulRequests: true,
+  requestWasSuccessful: (req, res) => res.statusCode === 200 || res.statusCode === 201,
   message: { ok: false, error: "Too many attempts. Please try again in a few minutes." },
 });
 
@@ -119,7 +126,7 @@ function welcome(user) {
 // where they add the rest, and every payment waits until they have.
 router.post("/login", authLimiter, async (req, res, next) => {
   try {
-    const { email, password, createAccount, ageConfirmed } = req.body || {};
+    const { email, password, createAccount, ageConfirmed, code } = req.body || {};
     if (!email || !password) {
       return res.status(400).json({ ok: false, error: "Email and password are required" });
     }
@@ -138,7 +145,10 @@ router.post("/login", authLimiter, async (req, res, next) => {
     const workStartedAt = Date.now();
     const normalizedEmail = String(email).toLowerCase().trim();
     const user = await prisma.user.findUnique({ where: { email: normalizedEmail } });
-    if (!user) return createFromLogin(req, res, { email: normalizedEmail, password, createAccount, ageConfirmed, workStartedAt });
+    // No account, or one still waiting for its sign-up code: the sign-up flow.
+    if (!user || user.signupPending) {
+      return createFromLogin(req, res, { email: normalizedEmail, password, createAccount, ageConfirmed, code, pending: user, workStartedAt });
+    }
     // Always runs, against DUMMY_PASSWORD_HASH when there's no real one to
     // check (no such user, or a Google-only account) — see that constant's
     // own comment. Every failure path below (no user, Google-only, wrong
@@ -164,8 +174,20 @@ router.post("/login", authLimiter, async (req, res, next) => {
   }
 });
 
-// The "no account for this email yet" half of /login.
-async function createFromLogin(req, res, { email, password, createAccount, ageConfirmed, workStartedAt }) {
+// The "no account for this email yet" half of /login. Creating an account
+// takes two requests after the "I agree":
+//   1. createAccount: true (no code) — the account is started (signupPending)
+//      with this password, and a 6-digit code is emailed to the address;
+//   2. the same email + password + code — the account is finished, gets its
+//      signup bonus and is logged in.
+// Until then it can't log in, so nobody can hold an account in an email they
+// can't read. Starting again with the same email (a typo in the password, a
+// lost code, or someone else) replaces the waiting account's password and
+// sends a new code — only whoever reads that inbox can finish it.
+const BAD_SIGNUP_CODE = "That code is invalid or has expired. Request a new one.";
+const SIGNUP_CODE_MINUTES = Math.round(OTP_TTL_MS / 60000);
+
+async function createFromLogin(req, res, { email, password, createAccount, ageConfirmed, code, pending, workStartedAt }) {
   if (!isValidEmail(email)) {
     return res.status(400).json({ ok: false, error: "Enter a valid email address." });
   }
@@ -182,42 +204,91 @@ async function createFromLogin(req, res, { email, password, createAccount, ageCo
   if (ageConfirmed !== true) {
     return res.status(400).json({ ok: false, code: AGE_CODE, error: AGE_ERROR });
   }
-  if (String(password).length < 8) {
+  if (password.length < 8) {
     return res.status(400).json({ ok: false, error: "Password must be at least 8 characters" });
   }
-  if (String(password).length > 72) {
+  if (password.length > 72) {
     return res.status(400).json({ ok: false, error: "Password must be at most 72 characters" });
   }
+
+  // Step 2: the emailed code.
+  if (code !== undefined && code !== null && code !== "") {
+    const passwordMatches = pending && pending.passwordHash ? await bcrypt.compare(password, pending.passwordHash) : false;
+    const valid = passwordMatches && typeof code === "string" ? await verifyOtp(pending.id, PURPOSES.VERIFY_EMAIL, code) : false;
+    if (!valid) {
+      return respondNoEarlierThan(workStartedAt, () => res.status(400).json({ ok: false, code: "BAD_SIGNUP_CODE", error: BAD_SIGNUP_CODE }));
+    }
+    const finished = await prisma.user.updateMany({
+      where: { id: pending.id, signupPending: true },
+      data: { signupPending: false, emailVerifiedAt: new Date(), ageConfirmedAt: new Date() },
+    });
+    if (finished.count === 0) {
+      return res.status(409).json({ ok: false, error: "This account is already set up — please log in." });
+    }
+    const user = await prisma.user.findUnique({ where: { id: pending.id } });
+    // Every new account gets the welcome credit (utils/wallet.js), whether it
+    // signed up with an email and password or with Google.
+    await grantSignupBonus(user).catch((e) => console.error("[auth] signup bonus failed:", e.message));
+    welcome(user);
+    const sessionId = await startSession(user);
+    const token = signToken(user, sessionId);
+    return respondNoEarlierThan(workStartedAt, () => res.status(201).json({ ok: true, created: true, token, user: publicUser(user) }));
+  }
+
+  // Step 1: start the account and email the code.
   if (isDisposableEmail(email)) {
     return res.status(400).json({ ok: false, error: "Temporary/disposable email addresses aren't allowed — please use a permanent email." });
   }
-  // An account at a domain that takes no mail could never get its
-  // verification or password-reset email.
+  // An account at a domain that takes no mail could never get its code.
   const domainProblem = await emailDomainError(email);
   if (domainProblem) {
     return res.status(400).json({ ok: false, error: domainProblem });
   }
   const passwordHash = await bcrypt.hash(password, 10);
-  let user;
-  try {
-    user = await prisma.user.create({
-      data: { name: nameFromEmail(email), email, phone: "", passwordHash, role: "student", ageConfirmedAt: new Date(), profilePending: true },
-    });
-  } catch (createErr) {
-    // Made a moment ago by another request (double click): log in normally instead.
-    if (createErr && createErr.code === "P2002") {
-      return respondNoEarlierThan(workStartedAt, () => res.status(409).json({ ok: false, error: "This account was just created — please log in again." }));
+  let user = pending;
+  if (user) {
+    user = await prisma.user.update({ where: { id: user.id }, data: { passwordHash } });
+  } else {
+    try {
+      user = await prisma.user.create({
+        data: { name: nameFromEmail(email), email, phone: "", passwordHash, role: "student", ageConfirmedAt: new Date(), profilePending: true, signupPending: true },
+      });
+    } catch (createErr) {
+      // Started a moment ago by another request (double click).
+      if (createErr && createErr.code === "P2002") {
+        const existing = await prisma.user.findUnique({ where: { email } });
+        if (!existing || !existing.signupPending) {
+          return res.status(409).json({ ok: false, error: "This account was just created — please log in again." });
+        }
+        user = await prisma.user.update({ where: { id: existing.id }, data: { passwordHash } });
+      } else {
+        throw createErr;
+      }
     }
-    throw createErr;
   }
-  // Every new account gets the welcome credit straight away (utils/wallet.js),
-  // whether it signed up with an email and password or with Google.
-  await grantSignupBonus(user).catch((e) => console.error("[auth] signup bonus failed:", e.message));
-  const fresh = (await prisma.user.findUnique({ where: { id: user.id } })) || user;
-  welcome(fresh);
-  const sessionId = await startSession(user);
-  const token = signToken(user, sessionId);
-  respondNoEarlierThan(workStartedAt, () => res.status(201).json({ ok: true, created: true, token, user: publicUser(user) }));
+  const issued = await issueOtp(user.id, PURPOSES.VERIFY_EMAIL);
+  if (issued.code) {
+    let sent;
+    try {
+      sent = await sendOtpEmail({ to: email, name: "", code: issued.code, purpose: PURPOSES.VERIFY_EMAIL, ttlMinutes: SIGNUP_CODE_MINUTES });
+    } catch (mailErr) {
+      console.error("[auth] sign-up code email failed:", mailErr.message);
+      sent = { sent: false };
+    }
+    if (!sent.sent && !sent.dev) {
+      // Let them ask again straight away rather than wait out the cooldown.
+      await prisma.emailOtp.deleteMany({ where: { userId: user.id, purpose: PURPOSES.VERIFY_EMAIL } });
+      return res.status(503).json({ ok: false, error: "We couldn't send the code email right now. Please try again in a bit." });
+    }
+  }
+  return respondNoEarlierThan(workStartedAt, () => res.status(202).json({
+    ok: false,
+    code: "VERIFY_EMAIL",
+    resendIn: issued.code ? 60 : issued.wait,
+    error: issued.code
+      ? `We've emailed a 6-digit code to ${email}. Enter it to finish creating your account — it expires in ${SIGNUP_CODE_MINUTES} minutes.`
+      : `We emailed a code to ${email} a moment ago — enter it below, or ask for a new one in ${issued.wait}s.`,
+  }));
 }
 
 // ---------- Google Sign-In (student popup only — see Frontend AuthModal) ----------
@@ -253,23 +324,40 @@ router.post("/google", authLimiter, async (req, res, next) => {
       return res.status(403).json({ ok: false, error: "Admin accounts sign in with email and password." });
     }
 
-    if (!user) {
+    if (!user || user.signupPending) {
       // A brand-new account needs the same age confirmation as the sign-up form;
       // someone who already has an account just logs in.
       if (ageConfirmed !== true) {
         return res.status(400).json({ ok: false, code: AGE_CODE, error: AGE_ERROR });
       }
-      user = await prisma.user.create({
-        data: { name: payload.name || email.split("@")[0], email, phone: "", googleId: payload.sub, role: "student", ageConfirmedAt: new Date() },
-      });
+      if (user) {
+        // A sign-up from the login form was waiting for its emailed code.
+        // Google proves the address, so it's finished here — with a fresh
+        // starter password, since whoever typed the waiting one may not be
+        // the owner (utils/accounts.js).
+        user = await secureOnGoogleLink(user, payload.sub);
+        user = await prisma.user.update({ where: { id: user.id }, data: { signupPending: false, ageConfirmedAt: new Date() } });
+      } else {
+        user = await prisma.user.create({
+          data: { name: payload.name || email.split("@")[0], email, phone: "", googleId: payload.sub, role: "student", ageConfirmedAt: new Date(), emailVerifiedAt: new Date() },
+        });
+      }
       await grantSignupBonus(user).catch((e) => console.error("[auth] signup bonus failed:", e.message));
       welcome(user);
     } else if (!user.googleId) {
-      // Existing email/password account signing in with Google for the
-      // first time — link it rather than creating a duplicate. Google proves
-      // the address; the password set from the login form didn't, so it is
-      // replaced and any session it opened is ended (utils/accounts.js).
-      user = await secureOnGoogleLink(user, payload.sub);
+      // An email/password account signing in with Google for the first time.
+      // Linking is safe only once the owner has proved the email is theirs
+      // (the sign-up code, a password reset, or "Confirm your email" in
+      // Profile): before that, the password could belong to someone who
+      // typed another person's email, and linking would let them keep it.
+      if (!user.emailVerifiedAt) {
+        return res.status(409).json({
+          ok: false,
+          code: "CONFIRM_EMAIL_FIRST",
+          error: "This email already has an account with a password. Log in with your email and password (or use Forgot password), then confirm your email in Profile to use Google sign-in.",
+        });
+      }
+      user = await prisma.user.update({ where: { id: user.id }, data: { googleId: payload.sub } });
       // Google has verified this email, so a bonus held for verification is released.
       await claimSignupBonus(user.id).catch((e) => console.error("[auth] signup bonus release failed:", e.message));
     }

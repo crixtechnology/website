@@ -230,7 +230,8 @@ router.post("/admin/payment-requests", requireAdmin, async (req, res, next) => {
     const user = userId
       ? await prisma.user.findUnique({ where: { id: userId } })
       : await prisma.user.findUnique({ where: { email: email.toLowerCase().trim() } });
-    if (!user) {
+    // A sign-up still waiting for its emailed code isn't an account yet.
+    if (!user || user.signupPending) {
       return res.status(404).json({ ok: false, error: "No account with that email — they need to sign up first." });
     }
     if (user.role === "admin") {

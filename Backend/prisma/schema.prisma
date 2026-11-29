@@ -58,6 +58,15 @@ model User {
   // only): its name is a placeholder taken from the email until the owner
   // saves their real one in Profile. Nothing can be bought until then.
   profilePending           Boolean   @default(false)
+  // When the owner proved this email is theirs: the 6-digit code at sign-up,
+  // a password reset, Google sign-in, or "Confirm your email" in Profile.
+  // Null for an older login-form account that hasn't yet — Google sign-in
+  // can't be linked to it until it has (routes/auth.js).
+  emailVerifiedAt          DateTime?
+  // An account started from the login form whose emailed code hasn't been
+  // entered yet: it can't log in, gets no signup bonus and isn't listed in
+  // Admin. Starting again with the same email replaces its password.
+  signupPending            Boolean   @default(false)
   // Education, from Profile: optional, but needed before applying for a free
   // internship (utils/accounts.js educationMissing). semester is "1".."10" or
   // "graduated" (utils/accounts.js SEMESTERS).

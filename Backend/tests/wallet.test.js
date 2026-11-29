@@ -14,6 +14,7 @@ jest.mock("../src/utils/mailer", () => ({
   sendReceiptEmail: jest.fn(async () => ({})),
   sendContactEmail: jest.fn(async () => ({})),
   sendWalletCreditEmail: jest.fn(async () => ({})),
+  sendOtpEmail: jest.fn(async () => ({ sent: true })), // the sign-up code
 }));
 jest.mock("../src/utils/receiptPdf", () => ({ buildReceiptPdfBuffer: jest.fn(() => Buffer.from("fake-pdf")) }));
 jest.mock("../src/utils/razorpay", () => ({

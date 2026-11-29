@@ -16,6 +16,9 @@ function publicUser(user) {
     hasPassword: !!user.passwordHash,
     hasDefaultPassword: !!user.defaultPasswordEnc,
     isGoogleAccount: !!user.googleId,
+    // Proved the email is theirs (sign-up code, password reset, Google or
+    // Profile's "Confirm your email"); Google sign-in needs it (routes/auth.js).
+    emailVerified: !!user.emailVerifiedAt,
     mustChangePassword: !!user.mustChangePassword,
     profilePending: !!user.profilePending,
     education: {
@@ -126,13 +129,11 @@ async function ensureDefaultPassword(user) {
   return prisma.user.findUnique({ where: { id: user.id } });
 }
 
-// Linking Google to an existing email account for the first time. The login
-// form makes an account for any email without proving the address is the
-// typer's, so someone could create one in another person's name, pick its
-// password, and wait: once the real owner signs in with Google (which DOES
-// prove the address), that password must stop working and any session it
-// opened must end. The owner gets a fresh starter password instead (shown in
-// Profile after an emailed code), exactly as a new Google account does.
+// Finishing a login-form sign-up that was still waiting for its emailed code
+// with Google instead. Whoever typed the waiting password may not own the
+// email; Google proves the owner does, so that password is replaced with a
+// fresh starter one (shown in Profile after an emailed code) and any session
+// is ended. The address now counts as confirmed.
 async function secureOnGoogleLink(user, googleId) {
   const plain = generateDefaultPassword();
   const passwordHash = await bcrypt.hash(plain, 10);
@@ -140,6 +141,7 @@ async function secureOnGoogleLink(user, googleId) {
     where: { id: user.id },
     data: {
       googleId,
+      emailVerifiedAt: new Date(),
       passwordHash,
       defaultPasswordEnc: encryptPassword(plain),
       mustChangePassword: false,

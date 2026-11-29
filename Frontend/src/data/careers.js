@@ -41,7 +41,7 @@ export const values = [
 // The hiring timeline. Wallet credit comes only from the signup bonus and from
 // Crix (Admin) — never from applying or the test — so it isn't part of these steps.
 export const hiringSteps = () => [
-  { title: "Log in", desc: "Log in with your email and a password — a new email gets a free account straight away." },
+  { title: "Log in", desc: "Log in with your email and a password — a new email gets a free account once you enter the 6-digit code we email to it." },
   { title: "Apply for a role", desc: "Pick a role, accept the Terms & Conditions and confirm you're 18 or older. Applying and the test are free." },
   { title: "Take the aptitude test", desc: "Our team gives you access to the test and emails you when it's ready — then take it from My Dashboard." },
   { title: "Get your result", desc: "You'll hear from us within 7 days of submitting the test." },

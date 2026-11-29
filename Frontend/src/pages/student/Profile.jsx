@@ -7,6 +7,7 @@ import { Alert } from "../../components/ui.jsx";
 import PhoneInput from "../../components/PhoneInput.jsx";
 import PasswordSettings from "../../components/PasswordSettings.jsx";
 import DeleteAccount from "../../components/DeleteAccount.jsx";
+import ConfirmEmail from "../../components/ConfirmEmail.jsx";
 import SectionTabs, { SectionPanel } from "../../components/SectionTabs.jsx";
 import { phoneError, phoneFieldError } from "../../utils/phone.js";
 import { FieldError } from "../../components/FormFields.jsx";
@@ -159,6 +160,7 @@ export default function Profile() {
             <span style={{ display: "block", marginTop: 6, fontSize: ".75rem", color: "var(--muted)" }}>
               Email is your login and can't be changed here.
             </span>
+            <ConfirmEmail />
           </div>
 
           <div className="field">

@@ -228,23 +228,17 @@ describe("Google accounts get a starter password they can view after an OTP", ()
     expect(again.body.code).toBe("NOT_REVEALABLE");
   });
 
-  it("replaces a login-form password when Google is linked, and ends the session it opened", async () => {
-    // The login form never proves the email belongs to whoever typed it: a
-    // password set there must stop working once the real owner signs in with Google.
+  it("won't link Google to a password account whose email was never confirmed", async () => {
+    // The login form used to make accounts without proving the email: Google
+    // waits until the owner confirms it (emailVerification.test.js covers how).
     const pw = await makeUser("linkme@example.com", "MyRealPassword1");
-    await prisma.user.update({ where: { id: pw.id }, data: { activeSessionId: "attacker-session", activeSessionLastSeenAt: new Date() } });
     mockVerifyIdToken.mockResolvedValue(googleProfile("linkme@example.com", "g-2"));
     const res = await request(app).post("/api/auth/google").send({ credential: "tok", ageConfirmed: true });
-    expect(res.status).toBe(200);
-    expect(res.body.user).toMatchObject({ hasPassword: true, hasDefaultPassword: true, isGoogleAccount: true });
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe("CONFIRM_EMAIL_FIRST");
     const row = await prisma.user.findUnique({ where: { id: pw.id } });
-    expect(row.passwordHash).not.toEqual(pw.passwordHash);
-    expect(row.activeSessionId).not.toBe("attacker-session");
-    const oldLogin = await request(app).post("/api/auth/login").send({ email: "linkme@example.com", password: "MyRealPassword1" });
-    expect(oldLogin.status).toBe(401);
-    // The owner can look up the new starter password (after an emailed code).
-    const reveal = await request(app).post("/api/auth/password/reveal/request").set(auth(res.body.token));
-    expect(reveal.status).toBe(200);
+    expect(row.passwordHash).toEqual(pw.passwordHash);
+    expect(row.googleId).toBeNull();
   });
 
   it("answers 400, not 500, when login is sent something that isn't text", async () => {

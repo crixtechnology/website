@@ -19,12 +19,12 @@ async function run() {
     if (existing.role === "admin") {
       console.log(`Admin ${email} already exists — nothing to do.`);
     } else {
-      await prisma.user.update({ where: { id: existing.id }, data: { role: "admin" } });
+      await prisma.user.update({ where: { id: existing.id }, data: { role: "admin", signupPending: false, emailVerifiedAt: existing.emailVerifiedAt || new Date() } });
       console.log(`Promoted existing account ${email} to admin.`);
     }
   } else {
     const passwordHash = await bcrypt.hash(password, 10);
-    await prisma.user.create({ data: { name: "Admin", email, passwordHash, role: "admin" } });
+    await prisma.user.create({ data: { name: "Admin", email, passwordHash, role: "admin", emailVerifiedAt: new Date() } });
     console.log(`Admin ${email} created.`);
   }
 
