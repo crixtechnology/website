@@ -24,7 +24,7 @@ function parseStartsAt(raw) {
   return { ok: true, value: date };
 }
 
-const { INTERNSHIP_DURATION_DAYS, INTERNSHIP_DURATION_ERROR } = require("../utils/internshipDurations");
+const { INTERNSHIP_DURATION_DAYS, RETIRED_DURATION_DAYS, INTERNSHIP_DURATION_ERROR } = require("../utils/internshipDurations");
 
 function validDuration(value) {
   if (value === undefined || value === null || value === "" || value === 0) return true;
@@ -39,10 +39,14 @@ function typeFilter() {
 }
 
 // ---------- public ----------
-// Training + Internship tracks only (courses were dropped).
+// Training + Internship tracks only (courses were dropped), and none of a
+// length that's no longer offered (1 month — replaced by BCA Special). A
+// track with no length set stays listed (a plain NOT would drop those too:
+// NULL never compares). Its own page still opens for students who bought it.
+const LISTED_LENGTH = { OR: [{ durationDays: null }, { durationDays: { notIn: RETIRED_DURATION_DAYS } }] };
 router.get("/courses", async (req, res, next) => {
   try {
-    const courses = await prisma.course.findMany({ where: typeFilter(req), orderBy: { createdAt: "asc" }, include: WITH_SEATS });
+    const courses = await prisma.course.findMany({ where: { ...typeFilter(req), ...LISTED_LENGTH }, orderBy: { createdAt: "asc" }, include: WITH_SEATS });
     res.json({ ok: true, courses: serialize(courses.map(withSeats)) });
   } catch (e) {
     next(e);

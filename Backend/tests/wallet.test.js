@@ -1,5 +1,7 @@
 const request = require("supertest");
 const { setupTestDb, teardownTestDb } = require("./testDb");
+// /verify refuses to run without a key secret (an empty-key HMAC is forgeable).
+process.env.RAZORPAY_KEY_SECRET = process.env.RAZORPAY_KEY_SECRET || "test-key-secret";
 const { newStudent } = require("./helpers/newStudent");
 const { signToken } = require("../src/utils/jwt");
 

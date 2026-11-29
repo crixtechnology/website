@@ -15,6 +15,8 @@
 // Used by routes/courses.js on create and update. Anything not sent is left out of the result,
 // so an update that doesn't mention a list leaves it as it was; sending [] clears it.
 
+const { isBcaSpecial, durationMonths } = require("./internshipDurations");
+
 const LIST_LIMITS = {
   outcomes: { label: "What you'll learn", max: 12, chars: 200 },
   audience: { label: "Who it's for", max: 8, chars: 200 },
@@ -104,8 +106,12 @@ function parseCourseContent(body) {
 // The training months with no stipend must leave at least one paid month:
 // fewer than the program's length (durationDays / 30). Null when fine, else
 // the admin's error message. A program with no length set isn't checked.
+// BCA Special is counted in hours, so it has no unpaid opening months.
 function stipendMonthsError(trainingMonths, durationDays) {
-  const months = Math.round(Number(durationDays) / 30);
+  if (trainingMonths && isBcaSpecial(durationDays)) {
+    return "A BCA Special program is counted in hours, not months: its stipend can only run from the start.";
+  }
+  const months = durationMonths(durationDays);
   if (!trainingMonths || !(months > 0)) return null;
   if (trainingMonths >= months) {
     return `The training months without stipend (${trainingMonths}) must be fewer than the program's ${months} month${months === 1 ? "" : "s"}.`;
@@ -114,3 +120,4 @@ function stipendMonthsError(trainingMonths, durationDays) {
 }
 
 module.exports = { parseCourseContent, stipendMonthsError, CONTENT_KEYS: KEYS };
+

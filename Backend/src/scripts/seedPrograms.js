@@ -54,7 +54,7 @@ const internships = [
     tag: "Mobile",
     title: "Android Development",
     desc: "Build and ship native Android apps — from UI fundamentals to a deployed project.",
-    points: ["Java · Kotlin · React Native", "UI, navigation & local storage", "REST API integration", "1, 2, 3 and 6 month programs"],
+    points: ["Java · Kotlin · React Native", "UI, navigation & local storage", "REST API integration", "3 & 6 month and BCA Special (120 hours) programs"],
   },
 ];
 

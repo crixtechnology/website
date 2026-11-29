@@ -120,7 +120,7 @@ export const internships = [
     tag: "Mobile",
     title: "Android Development",
     desc: "Build and ship native Android apps — from UI fundamentals to a deployed project.",
-    points: ["Java · Kotlin · React Native", "UI, navigation & local storage", "REST API integration", "1, 2, 3 and 6 month programs"],
+    points: ["Java · Kotlin · React Native", "UI, navigation & local storage", "REST API integration", "3 & 6 month and BCA Special (120 hours) programs"],
   },
 ];
 
@@ -232,13 +232,13 @@ export const whyCrix = [
 ];
 
 // The Training + Internship journey, as it works today: pick a program card
-// (1, 2, 3 or 6 months), log in, pay online, train on real tasks from My
+// (3 months, 6 months or BCA Special — 120 hours), log in, pay online, train on real tasks from My
 // Dashboard, and finish with the documents every program includes.
 // Every program includes: offer letter, LOR, training certificate, mentor
 // support, real tasks, resume boost and teaching by industry experts. Only the
 // joining kit, a stipend and LinkedIn recognition depend on the program.
 export const process = [
-  { n: "01", title: "Pick a Program", desc: "Choose your track and length — 1, 2, 3 or 6 months. Each card shows its training fee." },
+  { n: "01", title: "Pick a Program", desc: "Choose your track and length — 3 months, 6 months or BCA Special (120 hours). Each card shows its training fee." },
   { n: "02", title: "Enroll Online", desc: "Log in (a new account gets signup bonus credit), tap Enroll now and pay securely with Razorpay — your wallet credit comes off the fee." },
   { n: "03", title: "Train on Real Tasks", desc: "Live classes and recorded lectures in My Dashboard, real project tasks, and a mentor from the industry beside you." },
   { n: "04", title: "Get Your Documents", desc: "Every program includes an offer letter, a training certificate and a Letter of Recommendation (LOR)." },
@@ -481,7 +481,7 @@ You are responsible for all activity that occurs under your account. Crix Techno
       },
       {
         title: "4. Training + Internship Program",
-        content: `Crix Technology offers a virtual Training + Internship Program, listed on the Training + Internship page. Each program is a paid (not free), mentored, virtual training on real tasks, on the track you enroll in. Its price is set by Crix Technology and shown on its card and its page before you enroll (see section 6), and it runs for the duration shown there — 1 month, 2 months, 3 months or 6 months. Where a track is offered in more than one length, its card lets you pick the length; the 1-month and 2-month lengths are shown together under “BCA Special”.
+        content: `Crix Technology offers a virtual Training + Internship Program, listed on the Training + Internship page. Each program is a paid (not free), mentored, virtual training on real tasks, on the track you enroll in. Its price is set by Crix Technology and shown on its card and its page before you enroll (see section 6), and it runs for the duration shown there — 3 months, 6 months or BCA Special. BCA Special is a short program designed for BCA students: 120 hours of training, which you have 60 days from its start to complete; your access to it ends after those 60 days. Where a track is offered in more than one length, its card lets you pick the length. 1-month and 2-month programs are no longer offered; anyone already enrolled in one keeps it on the terms they enrolled on.
 • Included in every program — an offer letter, a training certificate, a Letter of Recommendation, mentor support, real project tasks and teaching by industry professionals.
 • Only on some programs — a stipend, a joining kit and LinkedIn recognition. A program's details, or its offer letter, say which of these it includes; a program that does not list one does not include it. Where a stipend is offered, it is given on the basis of the trainee's performance: whether it is paid, and how much, depends on their performance during the program as assessed by Crix Technology. Its terms are stated in the offer letter.
 
@@ -518,7 +518,7 @@ Every trainee receives an offer letter for their program. A training certificate
 • If money is debited from your account but the payment fails or is not confirmed, Razorpay or your bank normally reverses it automatically within 5–7 working days. If it is not reversed, or the item you paid for is not unlocked, contact us with your payment reference and we will resolve it.
 • If you are charged twice for the same order, the duplicate payment is refunded to the original payment method once verified.
 
-Training programs on our Training + Internship page are paid programs, offered in durations of 1, 2, 3 or 6 months. You enroll by choosing a program and paying its training fee through the online checkout while logged in to your account; your enrollment is complete when that payment is confirmed. You may also contact our Training + Internship team by phone or message before enrolling, and Crix Technology may instead send a payment request for the training fee to your account (see "Payment requests" below). The internship that follows is not sold: it is offered only to selected trainees (see section 4). Wherever a price is shown, it (along with any active discount) is as displayed on the program's page at the time of purchase and is payable in full through our payment partner, Razorpay, at checkout — see our Privacy Policy for how payment data is handled.
+Training programs on our Training + Internship page are paid programs, offered in durations of 3 months, 6 months or BCA Special (120 hours of training, to be completed within 60 days). You enroll by choosing a program and paying its training fee through the online checkout while logged in to your account; your enrollment is complete when that payment is confirmed. You may also contact our Training + Internship team by phone or message before enrolling, and Crix Technology may instead send a payment request for the training fee to your account (see "Payment requests" below). The internship that follows is not sold: it is offered only to selected trainees (see section 4). Wherever a price is shown, it (along with any active discount) is as displayed on the program's page at the time of purchase and is payable in full through our payment partner, Razorpay, at checkout — see our Privacy Policy for how payment data is handled.
 
 How prices are shown before you log in: until you log in, a program's fee is shown only in part — its first and last digit, with the digits between replaced by X and an asterisk (*) after it (for example ₹3XX9*). Where Crix Technology is offering a signup bonus, that partly hidden fee is the price after the signup bonus a new student account receives has been taken off, applied the way wallet credit is at checkout (section 7); the note under the price says so. It is a guide only. The signup bonus is added only to a new account, once, and may have an expiry date and a limit on how much of one purchase it may pay for; if your account is not new, or your bonus has been used or has expired, you will not get that reduction. Once you log in, the full price is shown, together with what you would pay after your own wallet credit, and the amount shown at checkout is the amount you pay. A training program is open for enrollment only once Crix Technology has opened it for enrollment; a program shown without a listed price, or marked "Currently closed", is not available for purchase — use the "Request to apply" option on its page, or call or message our Training + Internship team, to ask about pricing or upcoming availability. The same applies to a program whose places are all filled.
 

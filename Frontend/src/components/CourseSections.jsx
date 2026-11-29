@@ -4,7 +4,7 @@ import { Link } from "react-router-dom";
 import { getCourses } from "../services/api.js";
 import { site } from "../data/content.js";
 import { offeredTiers, planPrice, isOpenForBuy, isFreeProgram } from "../utils/tiers.js";
-import { formatDuration } from "../utils/duration.js";
+import { formatDuration, courseWorkload } from "../utils/duration.js";
 import { isFull, placeWord, programFacts } from "../utils/positions.js";
 import { StipendStrip } from "./ui.jsx";
 import { useFeeText } from "../hooks/usePriceText.js";
@@ -245,7 +245,7 @@ export function useCourseJsonLd(course) {
     description: course.desc || course.title,
     url: canonicalUrl(),
     provider: { "@type": "Organization", name: "Crix Technology", url: SITE_URL, ...(site.email ? { email: site.email } : {}) },
-    hasCourseInstance: { "@type": "CourseInstance", courseMode: "online", ...(course.durationDays ? { courseWorkload: `P${course.durationDays}D` } : {}) },
+    hasCourseInstance: { "@type": "CourseInstance", courseMode: "online", ...(courseWorkload(course.durationDays) ? { courseWorkload: courseWorkload(course.durationDays) } : {}) },
     ...(learn.length ? { teaches: learn } : {}),
     keywords: programKeywords(course).join(", "),
   } : null);

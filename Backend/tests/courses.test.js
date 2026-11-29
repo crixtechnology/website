@@ -223,9 +223,9 @@ describe("course field validation", () => {
     expect(blank.status).toBe(400);
     const junk = await authed(request(app).post("/api/admin/courses")).send({ type: "internship", title: uniqueTitle(), durationDays: "abc", tiers: [{ tier: "basic", price: 100 }] });
     expect(junk.status).toBe(400);
-    const ok = await authed(request(app).post("/api/admin/courses")).send({ type: "internship", title: uniqueTitle(), durationDays: "30", tiers: [{ tier: "basic", price: 100 }] });
+    const ok = await authed(request(app).post("/api/admin/courses")).send({ type: "internship", title: uniqueTitle(), durationDays: "90", tiers: [{ tier: "basic", price: 100 }] });
     expect(ok.status).toBe(201);
-    expect(ok.body.course.durationDays).toBe(30);
+    expect(ok.body.course.durationDays).toBe(90);
   });
 
   it("rejects unparseable lecture dates instead of a 500", async () => {
@@ -237,10 +237,10 @@ describe("course field validation", () => {
   });
 });
 
-describe("program durations: 1, 2, 3 or 6 months", () => {
+describe("program durations: 3 months, 6 months or BCA Special", () => {
   const internship = (extra = {}) => ({ type: "internship", title: uniqueTitle(), ...extra });
 
-  it.each([30, 60, 90, 180])("accepts %i days for an internship", async (days) => {
+  it.each([60, 90, 180])("accepts %i days for an internship", async (days) => {
     const res = await authed(request(app).post("/api/admin/courses")).send(internship({ durationDays: days }));
     expect(res.status).toBe(201);
     expect(res.body.course.durationDays).toBe(days);
@@ -252,14 +252,14 @@ describe("program durations: 1, 2, 3 or 6 months", () => {
     expect(res.body.course.durationDays).toBeNull();
   });
 
-  it.each([7, 15, 45, 365, "45"])("refuses %p days for a new internship, with a clear message", async (days) => {
+  it.each([7, 15, 30, 45, 365, "45", "30"])("refuses %p days for a new internship, with a clear message", async (days) => {
     const res = await authed(request(app).post("/api/admin/courses")).send(internship({ durationDays: days }));
     expect(res.status).toBe(400);
-    expect(res.body.error).toBe("A program's duration must be 1, 2, 3 or 6 months.");
+    expect(res.body.error).toBe("A program's duration must be 3 months, 6 months or BCA Special (120 hours).");
   });
 
   it("applies the same rule when editing", async () => {
-    const created = await authed(request(app).post("/api/admin/courses")).send(internship({ durationDays: 30 }));
+    const created = await authed(request(app).post("/api/admin/courses")).send(internship({ durationDays: 60 }));
     const id = created.body.course._id;
     expect((await authed(request(app).put(`/api/admin/courses/${id}`)).send({ durationDays: 90 })).body.course.durationDays).toBe(90);
     expect((await authed(request(app).put(`/api/admin/courses/${id}`)).send({ durationDays: 50 })).status).toBe(400);
@@ -268,13 +268,40 @@ describe("program durations: 1, 2, 3 or 6 months", () => {
 
   it("lets an older internship with another length be saved unchanged, but not moved to another odd length", async () => {
     // Created before the rule existed: put the odd value straight into the database.
-    const made = await authed(request(app).post("/api/admin/courses")).send(internship({ durationDays: 30 }));
+    const made = await authed(request(app).post("/api/admin/courses")).send(internship({ durationDays: 90 }));
     const legacy = await prisma.course.update({ where: { id: made.body.course._id }, data: { durationDays: 45 } });
     const keep = await authed(request(app).put(`/api/admin/courses/${legacy.id}`)).send({ title: "Legacy internship renamed", durationDays: 45 });
     expect(keep.status).toBe(200);
     expect(keep.body.course.durationDays).toBe(45);
     expect((await authed(request(app).put(`/api/admin/courses/${legacy.id}`)).send({ durationDays: 50 })).status).toBe(400);
     expect((await authed(request(app).put(`/api/admin/courses/${legacy.id}`)).send({ durationDays: 90 })).status).toBe(200);
+  });
+
+  it("names BCA Special in hours, with a <domain>-bca-special address", async () => {
+    const res = await authed(request(app).post("/api/admin/courses")).send(internship({ title: "Web Basics", group: `Web ${Date.now()}`, durationDays: 60 }));
+    expect(res.status).toBe(201);
+    expect(res.body.course.slug).toMatch(/^web-[0-9]+-bca-special$/);
+    const { programTitle } = require("../src/utils/programs");
+    expect(programTitle(res.body.course)).toBe("Web Basics — BCA Special (120 hours)");
+  });
+
+  it("refuses training-only months on BCA Special (it's counted in hours)", async () => {
+    const res = await authed(request(app).post("/api/admin/courses")).send(internship({ durationDays: 60, stipend: "₹2,000/month", stipendTrainingMonths: 1 }));
+    expect(res.status).toBe(400);
+    expect(res.body.error).toMatch(/BCA Special/);
+  });
+
+  it("hides a leftover 1-month track from the public list and refuses to sell it, but keeps its page", async () => {
+    const made = await authed(request(app).post("/api/admin/courses")).send(internship({ durationDays: 90, tiers: [{ tier: "basic", price: 500 }] }));
+    const old = await prisma.course.update({ where: { id: made.body.course._id }, data: { durationDays: 30, status: "open" } });
+    const noLength = await authed(request(app).post("/api/admin/courses")).send(internship());
+    const list = await request(app).get("/api/courses");
+    const slugs = list.body.courses.map((c) => c.slug);
+    expect(slugs).not.toContain(old.slug);
+    expect(slugs).toContain(noLength.body.course.slug); // no length set: still listed
+    expect((await request(app).get(`/api/courses/${old.slug}`)).status).toBe(200);
+    // Admin still sees it.
+    expect((await authed(request(app).get("/api/admin/courses"))).body.courses.map((c) => c.slug)).toContain(old.slug);
   });
 });
 

@@ -7,7 +7,7 @@ const ctx = {
   programs: [
     { slug: "mern", title: "MERN Stack with AI Integration", type: "internship", durationDays: 90, status: "open", desc: "Full-stack from zero to deployed.",
       points: ["React, Node.js, Express, MongoDB"], tiers: [{ tier: "basic", price: 4999, discountPercent: 20 }, { tier: "pro", price: 8999 }] },
-    { slug: "android", title: "Android Development", type: "internship", durationDays: 30, status: "open", points: ["Kotlin"], tiers: [{ tier: "basic", price: 2999 }] },
+    { slug: "android", title: "Android Development", type: "internship", durationDays: 60, status: "open", points: ["Kotlin"], tiers: [{ tier: "basic", price: 2999 }] },
     { slug: "aiml", title: "AI & ML Fundamentals", type: "course", status: "closed", points: ["Python"], tiers: [] },
     { slug: "agents", title: "Building AI Agents & RAG Systems", type: "course", status: "open", points: ["LLM"], tiers: [{ tier: "basic", price: 1999 }] },
   ],
@@ -60,7 +60,7 @@ describe("answers about a named program or role", () => {
   it("follows up on the same program: “how much?”, “kitne din ka hai”", () => {
     expect(chat("tell me about mern", "how much?").last.text).toContain("₹3,999");
     expect(chat("tell me about mern", "kitne din ka hai").last.text).toBe("MERN Stack with AI Integration runs for 3 months.");
-    expect(chat("how long is android").last.text).toBe("Android Development runs for 1 month.");
+    expect(chat("how long is android").last.text).toBe("Android Development is a BCA Special program: 120 hours of training, completed within 60 days of its start.");
   });
 
   it("logged out, masks the price as the cards do and says to log in", () => {

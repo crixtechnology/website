@@ -7,11 +7,11 @@ import { UserContext } from "../../context/UserContext.jsx";
 import { usePageMeta } from "../../hooks/usePageMeta.js";
 import { TIER_ORDER, TIER_LABEL, offeredTiers, planPrice, listPrice, formatINR } from "../../utils/tiers.js";
 import { startsInFuture, formatStartDate, toStartDateInput } from "../../utils/startDate.js";
-import { formatDuration, INTERNSHIP_DURATIONS } from "../../utils/duration.js";
+import { formatDuration, durationMonths, isBcaSpecial, INTERNSHIP_DURATIONS } from "../../utils/duration.js";
 
 // What the form adds: a Training + Internship track, a courses-table entry
-// (type "internship") sold on /training-internship as a program card — 1, 2, 3
-// or 6 months long, at the price set here, paid online through Razorpay. Every
+// (type "internship") sold on /training-internship as a program card — 3 months,
+// 6 months or BCA Special (120 hours) long, at the price set here, paid online through Razorpay. Every
 // program includes an offer letter, certificate and LOR. Courses
 // were dropped. Free internships are not managed in Admin: the Free Internship
 // page is static, its roles written in the website's code
@@ -30,7 +30,7 @@ const EMPTY_FORM = {
   skills: "", responsibilities: "", eligibility: "", hasStipend: false, stipend: "", stipendTrainingMonths: "0", experience: "", mode: "", positions: "",
   // Extras only some programs include (offer letter, certificate and LOR come with every one).
   joiningKit: false, linkedinRecognition: false, liveRecordedLectures: true,
-  // Training + Internship card: one entry per duration (1 / 2 / 3 / 6 months),
+  // Training + Internship card: one entry per duration (3 / 6 months, BCA Special),
   // each its own card; entries sharing a group link to each other. startingFrom is the card's optional "Starting from …" tag —
   // roughly when the batch is expected to start (not a price, not the exact date).
   group: "", startingFrom: "",
@@ -83,15 +83,17 @@ const offersStipend = (text) => {
 // What the chosen training months mean, in a sentence under the dropdown.
 function stipendTrainingNote(durationDays, trainingMonths) {
   const t = Number(trainingMonths) || 0;
-  const months = Math.round(Number(durationDays) / 30);
+  const months = durationMonths(durationDays);
+  if (isBcaSpecial(durationDays)) return "BCA Special is counted in hours, so its stipend runs from the start.";
   if (!t) return "The stipend is paid from month 1. Pick training months if the first months are training only.";
   const span = (a, b) => (a === b ? `month ${a}` : `months ${a}–${b}`);
   return `Training (no stipend) in ${span(1, t)}; stipend ${months > t ? `in ${span(t + 1, months)}` : `from month ${t + 1}`}.`;
 }
 
 function stipendTrainingChoices(durationDays, current) {
-  const months = Math.round(Number(durationDays) / 30);
-  const max = months > 0 ? months - 1 : 5;
+  const months = durationMonths(durationDays);
+  // BCA Special (hours, not months): no training-only months.
+  const max = isBcaSpecial(durationDays) ? 0 : months > 0 ? months - 1 : 5;
   const list = Array.from({ length: max + 1 }, (_, m) => m);
   const cur = Number(current) || 0;
   if (!list.includes(cur)) list.push(cur);
@@ -251,7 +253,8 @@ export default function AdminCourses() {
       eligibility: lines(form.eligibility),
       // Unticked Stipend: none (the site then shows no stipend), and no unpaid training months either.
       stipend: form.hasStipend ? form.stipend.trim() : "", experience: form.experience.trim(), mode: form.mode.trim(),
-      stipendTrainingMonths: form.hasStipend ? Number(form.stipendTrainingMonths) || 0 : 0,
+      // BCA Special is counted in hours: its stipend (if any) runs from the start.
+      stipendTrainingMonths: form.hasStipend && !isBcaSpecial(form.durationDays) ? Number(form.stipendTrainingMonths) || 0 : 0,
       joiningKit: !!form.joiningKit, linkedinRecognition: !!form.linkedinRecognition, liveRecordedLectures: !!form.liveRecordedLectures,
       group: form.group.trim(), startingFrom: form.startingFrom.trim(),
       positions,
@@ -420,7 +423,7 @@ export default function AdminCourses() {
                   <option value={form.durationDays}>{formatDuration(form.durationDays)} (current)</option>
                 )}
               </select>
-              <p className="form-note" style={{ margin: "6px 0 0" }}>The website's duration filter (All / 1 / 2 / 3 / 6 months) shows this card under the length you pick. With none set it appears only under All.</p></div>
+              <p className="form-note" style={{ margin: "6px 0 0" }}>The card's duration pills on the website show this length (3 months, 6 months, BCA Special). BCA Special is 120 hours of training, with 60 days to complete it. 1 and 2 months are no longer offered.</p></div>
             <div className="field"><label htmlFor="cd-mode">Mode</label>
               <input id="cd-mode" value={form.mode} onChange={set("mode")} placeholder="Remote / Ahmedabad" /></div>
             <div className="field"><label htmlFor="courses-starting-from">Starts on (optional)</label>

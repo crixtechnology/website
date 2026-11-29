@@ -6,19 +6,23 @@
 const PROGRAM_TYPE = "internship";
 const PROGRAM_WHERE = { type: PROGRAM_TYPE };
 const isProgram = (course) => !!course && course.type === PROGRAM_TYPE;
+const { BCA_SPECIAL_DAYS, BCA_SPECIAL_LABEL, isBcaSpecial } = require("./internshipDurations");
+
 const COURSES_DROPPED = "Courses are no longer offered — only Training + Internship tracks.";
 
 // A program's name with its length ("MERN Stack Developer — 3 months"). One
-// domain is sold in 1 / 2 / 3 / 6 month versions under the same title, so a
-// receipt or an admin list showing the bare title can't tell them apart. Same
-// as programTitle() in Frontend/src/hooks/usePageMeta.js.
-const DURATION_NAMES = { 15: "15 days", 30: "1 month", 60: "2 months", 90: "3 months", 180: "6 months" };
+// domain is sold in 3 / 6 month and BCA Special versions under the same title,
+// so a receipt or an admin list showing the bare title can't tell them apart.
+// Same as programTitle() in Frontend/src/hooks/usePageMeta.js.
+const DURATION_NAMES = { 15: "15 days", 30: "1 month", [BCA_SPECIAL_DAYS]: BCA_SPECIAL_LABEL, 90: "3 months", 180: "6 months" };
 function programTitle(course) {
   if (!course || !course.title) return "";
   const n = Number(course.durationDays);
   if (!Number.isFinite(n) || n <= 0) return course.title;
   const length = DURATION_NAMES[n] || `${n} ${n === 1 ? "day" : "days"}`;
-  const already = new RegExp(`\\b(${String(n / 30)}[\\s-]*months?|${n}[\\s-]*days?)\\b`, "i");
+  const already = isBcaSpecial(n)
+    ? /\b(bca[\s-]*special|120[\s-]*(hours?|hrs?))\b/i
+    : new RegExp(`\\b(${String(n / 30)}[\\s-]*months?|${n}[\\s-]*days?)\\b`, "i");
   return already.test(course.title) ? course.title : `${course.title} — ${length}`;
 }
 
@@ -33,7 +37,7 @@ function programSlugBase({ title, group, durationDays } = {}) {
   const name = slugify(String(group || "").trim() || title) || "program";
   const n = Number(durationDays);
   if (!Number.isFinite(n) || n <= 0) return name;
-  const length = n % 30 === 0 ? `${n / 30}-month${n === 30 ? "" : "s"}` : `${n}-days`;
+  const length = isBcaSpecial(n) ? "bca-special" : n % 30 === 0 ? `${n / 30}-month${n === 30 ? "" : "s"}` : `${n}-days`;
   return name.endsWith(length) ? name : `${name}-${length}`;
 }
 

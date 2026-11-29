@@ -167,10 +167,10 @@ describe("search-engine markup", () => {
   const ld = () => document.head.querySelector("script#course-jsonld");
 
   it("describes the course, and leaves when the page does", async () => {
-    await renderPage({ ...base, durationDays: 30, outcomes: ["Build a REST API"] });
+    await renderPage({ ...base, durationDays: 60, outcomes: ["Build a REST API"] });
     const data = JSON.parse(ld().textContent);
-    expect(data).toMatchObject({ "@type": "Course", name: "Web Development — 1 month", provider: { name: "Crix Technology" }, teaches: ["Build a REST API"] });
-    expect(data.hasCourseInstance).toMatchObject({ courseMode: "online", courseWorkload: "P30D" });
+    expect(data).toMatchObject({ "@type": "Course", name: "Web Development — BCA Special (120 hours)", provider: { name: "Crix Technology" }, teaches: ["Build a REST API"] });
+    expect(data.hasCourseInstance).toMatchObject({ courseMode: "online", courseWorkload: "PT120H" });
     act(() => root.unmount());
     expect(ld()).toBeNull();
     root = createRoot(container);
@@ -320,11 +320,11 @@ describe("a track offered in several durations", () => {
   const mern = (slug, durationDays) => ({ ...base, _id: slug, slug, type: "internship", title: `MERN ${durationDays}`, group: "MERN", durationDays });
 
   it("links to the domain's other durations and shows when it starts", async () => {
-    api.getCourses.mockResolvedValue({ ok: true, courses: [mern("mern-3", 90), mern("mern-1", 30), { ...base, _id: "x", slug: "other", type: "internship" }] });
-    await renderPage({ ...mern("mern-1", 30), startingFrom: "15 December" });
+    api.getCourses.mockResolvedValue({ ok: true, courses: [mern("mern-3", 90), mern("mern-bca", 60), { ...base, _id: "x", slug: "other", type: "internship" }] });
+    await renderPage({ ...mern("mern-bca", 60), startingFrom: "15 December" });
     const opts = qa(".duration-switch a");
-    expect(opts.map((a) => [a.textContent, a.getAttribute("href")])).toEqual([["1 month", "/programs/mern-1"], ["3 months", "/programs/mern-3"]]);
-    expect(opts[0].getAttribute("aria-current")).toBe("page");
+    expect(opts.map((a) => [a.textContent, a.getAttribute("href")])).toEqual([["3 months", "/programs/mern-3"], ["BCA Special · 120 hrs", "/programs/mern-bca"]]);
+    expect(opts[1].getAttribute("aria-current")).toBe("page");
     expect(q(".course-facts").textContent).toContain("Starts on15 December");
   });
 

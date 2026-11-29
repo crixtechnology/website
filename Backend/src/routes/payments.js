@@ -2,6 +2,7 @@ const express = require("express");
 const crypto = require("crypto");
 const { prisma } = require("../db");
 const { isProgram, PROGRAM_WHERE, COURSES_DROPPED, programTitle } = require("../utils/programs");
+const { RETIRED_DURATION_DAYS } = require("../utils/internshipDurations");
 const { safeEqual } = require("../utils/safeCompare");
 const { razorpay, isLiveBlocked } = require("../utils/razorpay");
 const { hasValidAccess, computeEndDate, accessStartFor } = require("../utils/enrollmentAccess");
@@ -228,10 +229,17 @@ async function attachReceipt(payment, application) {
 // can be bought right now — shared by create-order and the price quote so they
 // can never disagree. Returns { course, plan } or { error: { status, message } }.
 async function loadPurchasablePlan(courseSlug, tierName, userId) {
+  // A non-text slug would make the lookup throw (a 500) instead of a clear answer.
+  if (typeof courseSlug !== "string") return { error: { status: 400, message: "courseSlug must be text" } };
   const course = await prisma.course.findUnique({ where: { slug: courseSlug }, include: WITH_SEATS });
   if (!isProgram(course)) return { error: { status: 404, message: "Program not found" } };
   if (course.status === "closed") {
     return { error: { status: 400, message: "This program is closed for enrollment right now." } };
+  }
+  // 1- and 2-month programs were replaced by BCA Special: an old 1-month one
+  // left behind (hidden from the list) can't be bought by its address either.
+  if (RETIRED_DURATION_DAYS.includes(Number(course.durationDays))) {
+    return { error: { status: 400, message: "This program length is no longer offered — choose 3 months, 6 months or BCA Special." } };
   }
   // Server-side mirror of the frontend's own "Buy now only shows when
   // openForBuy" gating (at least one plan priced AND status open) — the
@@ -574,7 +582,7 @@ router.post("/create-upgrade-order", publicWriteLimiter, requireAuth, async (req
     if (rejectWithoutTerms(req, res)) return;
     if (await rejectIfProfileIncomplete(req, res)) return;
     const { courseSlug, tier: tierName } = req.body || {};
-    if (!courseSlug) return res.status(400).json({ ok: false, error: "courseSlug is required" });
+    if (!courseSlug || typeof courseSlug !== "string") return res.status(400).json({ ok: false, error: "courseSlug is required" });
     if (!isTier(tierName)) return res.status(400).json({ ok: false, error: "Choose a plan to upgrade to." });
 
     const course = await prisma.course.findUnique({ where: { slug: courseSlug }, include: WITH_TIERS });
@@ -657,7 +665,15 @@ router.post("/verify", async (req, res, next) => {
       return res.status(400).json({ ok: false, error: "Missing payment confirmation fields" });
     }
 
+    // Ids are plain text: an object here would reach the database query as a
+    // filter ({ "not": "" } matches any order) instead of an order id.
+    if (typeof razorpay_order_id !== "string" || typeof razorpay_payment_id !== "string") {
+      return res.status(400).json({ ok: false, error: "Missing payment confirmation fields" });
+    }
+    // Fail closed: with no key secret, an HMAC over an empty key is one anyone
+    // can compute, which would let a pending order be marked paid for free.
     const secret = process.env.RAZORPAY_KEY_SECRET || "";
+    if (!secret) return res.status(503).json({ ok: false, error: "Online payments aren't set up right now." });
     const expected = crypto
       .createHmac("sha256", secret)
       .update(`${razorpay_order_id}|${razorpay_payment_id}`)

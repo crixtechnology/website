@@ -27,7 +27,7 @@ const ymd = (d) => new Date(d.getTime() + 5.5 * 60 * 60 * 1000).toISOString().sl
 
 async function createCourse(startsAt) {
   const created = await authed(request(app).post("/api/admin/courses"), adminToken).send({
-    type: "internship", title: `Starts later ${Date.now()}-${Math.random()}`, tiers: [{ tier: "basic", price: 1000 }], durationDays: 30, startsAt,
+    type: "internship", title: `Starts later ${Date.now()}-${Math.random()}`, tiers: [{ tier: "basic", price: 1000 }], durationDays: 90, startsAt,
   });
   expect(created.status).toBe(201);
   const opened = await authed(request(app).put(`/api/admin/courses/${created.body.course._id}`), adminToken).send({ status: "open" });
@@ -63,7 +63,7 @@ describe("course start date", () => {
     // Access period counts from the start date, not the purchase.
     const enrollment = await prisma.enrollment.findUnique({ where: { userId_courseId: { userId, courseId: course._id } } });
     expect(enrollment.startDate.getTime()).toBe(new Date(course.startsAt).getTime());
-    expect(enrollment.endDate.getTime()).toBe(new Date(course.startsAt).getTime() + 30 * DAY);
+    expect(enrollment.endDate.getTime()).toBe(new Date(course.startsAt).getTime() + 90 * DAY);
 
     // Content locked, with the start date to show.
     const learn = await authed(request(app).get(`/api/learn/${course.slug}`), token);
@@ -90,7 +90,7 @@ describe("course start date", () => {
     await authed(request(app).put(`/api/admin/courses/${course._id}`), adminToken).send({ startsAt: later });
     const moved = await prisma.enrollment.findUnique({ where: { userId_courseId: { userId, courseId: course._id } } });
     expect(moved.startDate.toISOString()).toBe(new Date(`${later}T00:00:00+05:30`).toISOString());
-    expect(moved.endDate.getTime()).toBe(moved.startDate.getTime() + 30 * DAY);
+    expect(moved.endDate.getTime()).toBe(moved.startDate.getTime() + 90 * DAY);
 
     const cleared = await authed(request(app).put(`/api/admin/courses/${course._id}`), adminToken).send({ startsAt: "" });
     expect(cleared.body.course.startsAt).toBeNull();
