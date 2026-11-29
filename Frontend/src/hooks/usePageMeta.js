@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import seo from "../data/seo.json";
-import { formatDuration } from "../utils/duration.js";
+import { formatDuration, durationMonths, isBcaSpecial } from "../utils/duration.js";
 import { stipendInfo } from "../utils/positions.js";
 import { formatINR, maskINR } from "../utils/tiers.js";
 import { bonusOff } from "./usePriceText.js";
@@ -41,8 +41,8 @@ export function routeMeta(path) {
 }
 
 // A program's name with its length, e.g. "MERN Stack Developer — 3 months".
-// One domain is sold in several durations under the same title (1 / 2 / 3 / 6
-// months), so the title alone gave each duration's page the same <title>, H1
+// One domain is sold in several durations under the same title (3 / 6 months
+// and BCA Special), so the title alone gave each duration's page the same <title>, H1
 // and description — duplicates in search results. A title that already says
 // its length is left as it is. scripts/prerender-meta.js does the same.
 export function programTitle(course) {
@@ -50,12 +50,14 @@ export function programTitle(course) {
   const length = formatDuration(course.durationDays);
   if (!length) return course.title;
   const n = String(Number(course.durationDays) / 30);
-  const already = new RegExp(`\\b(${n}[\\s-]*months?|${Number(course.durationDays)}[\\s-]*days?)\\b`, "i");
+  const already = isBcaSpecial(course.durationDays)
+    ? /\b(bca[\s-]*special|120[\s-]*(hours?|hrs?))\b/i
+    : new RegExp(`\\b(${n}[\\s-]*months?|${Number(course.durationDays)}[\\s-]*days?)\\b`, "i");
   return already.test(course.title) ? course.title : `${course.title} — ${length}`;
 }
 
 // ---------- what search results show (never drawn on the page itself) ----------
-// One domain's 1 / 2 / 3 / 6 month programs (and a 6-month version with a paid
+// One domain's 3 / 6 month and BCA Special programs (and a 6-month version with a paid
 // internship) share their visible text, so their search title and snippet are
 // told apart by what really differs: length, price and stipend.
 // scripts/prerender-meta.js builds the same text for the prebuilt pages.
@@ -90,7 +92,7 @@ export function programDescription(course, bonus = null) {
   const desc = String(course.desc || "").trim();
   const price = lowestPrice(course, bonus);
   const stipend = paidStipend(course);
-  const months = Math.round(Number(course.durationDays) / 30) || 0;
+  const months = durationMonths(course.durationDays);
   const training = Number(course.stipendTrainingMonths) || 0;
   let lead = "";
   if (stipend && months && training > 0 && training < months) {

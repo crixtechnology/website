@@ -82,16 +82,19 @@ describe("admin course form", () => {
 
   it("filters program cards by duration and search", async () => {
     const card = (id, title, days, group = "") => ({ ...base, _id: id, title, durationDays: days, group });
-    await renderAdmin([card("a", "MERN 1M", 30, "MERN"), card("b", "MERN 3M", 90, "MERN"), card("c", "Cyber Security", 90)], [], false);
+    await renderAdmin([card("a", "MERN BCA", 60, "MERN"), card("b", "MERN 3M", 90, "MERN"), card("c", "Cyber Security", 90)], [], false);
     const titles = () => qa(".admin-row b").map((b) => b.textContent);
-    expect(titles()).toEqual(["MERN 1M", "MERN 3M", "Cyber Security"]);
+    expect(titles()).toEqual(["MERN BCA", "MERN 3M", "Cyber Security"]);
     const pill = (label) => act(async () => { qa(".filter-pill").find((b) => b.textContent === label).click(); });
-    expect(qa(".filter-pill").map((b) => b.textContent)).toEqual(["All", "1 month", "2 months", "3 months", "6 months"]);
+    expect(qa(".filter-pill").map((b) => b.textContent)).toEqual(["All", "3 months", "6 months", "BCA Special (120 hours)"]);
     await pill("3 months");
     expect(titles()).toEqual(["MERN 3M", "Cyber Security"]);
+    await pill("BCA Special (120 hours)");
+    expect(titles()).toEqual(["MERN BCA"]);
+    await pill("3 months");
     await act(async () => { fill(q(".admin-search"), "mern"); });
     expect(titles()).toEqual(["MERN 3M"]);
-    await pill("2 months");
+    await pill("6 months");
     expect(titles()).toEqual([]);
     expect(container.textContent).toContain("No program cards match.");
   });
@@ -230,14 +233,25 @@ describe("admin course form", () => {
     const internship = { ...base, _id: "i1", type: "internship", title: "Android Internship", tiers: [], durationDays: null };
     const edit = () => act(async () => { qa("button").find((b) => b.textContent === "Edit").click(); });
 
-    it("offers a program exactly 1, 2, 3 and 6 months (or not set)", async () => {
+    it("offers a program exactly 3 months, 6 months or BCA Special (or not set) — no 1 or 2 months", async () => {
       await renderAdmin([internship]);
       await edit();
       const select = q("#ac-duration");
       expect(select.tagName).toBe("SELECT");
       expect([...select.options].map((o) => [o.value, o.textContent])).toEqual([
-        ["", "Not set (access never expires)"], ["30", "1 month"], ["60", "2 months"], ["90", "3 months"], ["180", "6 months"],
+        ["", "Not set (access never expires)"], ["90", "3 months"], ["180", "6 months"], ["60", "BCA Special (120 hours)"],
       ]);
+    });
+
+    it("keeps an old 1-month track's length as current, and gives BCA Special no training months", async () => {
+      await renderAdmin([{ ...internship, durationDays: 30, stipend: "₹3,000/month", stipendTrainingMonths: 0 }]);
+      await edit();
+      expect([...q("#ac-duration").options].map((o) => o.textContent)).toContain("1 month (current)");
+      await act(async () => { choose(q("#ac-duration"), "60"); });
+      expect([...q("#cd-stipend-training").options].map((o) => o.value)).toEqual(["0"]);
+      expect(container.textContent).toContain("BCA Special is counted in hours, so its stipend runs from the start.");
+      await submit();
+      expect(api.adminUpdateCourse.mock.calls[0][1]).toMatchObject({ durationDays: 60, stipendTrainingMonths: 0 });
     });
 
     it("saves the chosen length as a number of days", async () => {

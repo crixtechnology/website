@@ -1,5 +1,7 @@
 const request = require("supertest");
 const { setupTestDb, teardownTestDb } = require("./testDb");
+// /verify refuses to run without a key secret (an empty-key HMAC is forgeable).
+process.env.RAZORPAY_KEY_SECRET = process.env.RAZORPAY_KEY_SECRET || "test-key-secret";
 const { newStudent } = require("./helpers/newStudent");
 const { signToken } = require("../src/utils/jwt");
 
@@ -528,5 +530,24 @@ describe("receipts add up when the price was discounted", () => {
     expect(saved.receiptBasePrice).toBe(5999);
     expect(saved.receiptTotalPaid).toBe(4799);
     expect(saved.receiptDiscountAmount).toBe(1200); // 5999 - 4799, not the unrounded 1199.80
+  });
+});
+
+describe("/verify refuses what it can't trust", () => {
+  it("won't run without a key secret, and takes only text ids", async () => {
+    const crypto = require("crypto");
+    const saved = process.env.RAZORPAY_KEY_SECRET;
+    try {
+      process.env.RAZORPAY_KEY_SECRET = "";
+      const forged = crypto.createHmac("sha256", "").update("order_x|pay_x").digest("hex");
+      const noSecret = await request(app).post("/api/payments/verify").send({ razorpay_order_id: "order_x", razorpay_payment_id: "pay_x", razorpay_signature: forged });
+      expect(noSecret.status).toBe(503);
+      const noSecretReq = await request(app).post("/api/payment-requests/verify").send({ razorpay_order_id: "order_x", razorpay_payment_id: "pay_x", razorpay_signature: forged });
+      expect(noSecretReq.status).toBe(503);
+    } finally {
+      process.env.RAZORPAY_KEY_SECRET = saved;
+    }
+    const objectId = await request(app).post("/api/payments/verify").send({ razorpay_order_id: { not: "" }, razorpay_payment_id: "pay_x", razorpay_signature: "x" });
+    expect(objectId.status).toBe(400);
   });
 });

@@ -4,7 +4,7 @@
 // science intern?". Nothing here is invented — a fact the data doesn't have is
 // simply left out, and the program's own page is always linked.
 import { offeredTiers, planPrice, listPrice, offPercent, formatINR, maskINR, isOpenForBuy, tierLabel } from "../utils/tiers.js";
-import { formatDuration } from "../utils/duration.js";
+import { formatDuration, isBcaSpecial } from "../utils/duration.js";
 import { bonusOff } from "../hooks/usePriceText.js";
 
 // Title words too common to tell one program from another.
@@ -38,7 +38,7 @@ export function findNamed(items, n) {
 
 const ASPECTS = {
   price: ["price", "fee", "cost", "how much", "plans", "plan", "discount"],
-  duration: ["duration", "how long", "month", "day", "week", "weeks"],
+  duration: ["duration", "how long", "month", "day", "week", "weeks", "hour", "hours", "hrs"],
   start: ["start", "when", "batch", "begin", "date"],
   certificate: ["certificate", "lor", "letter", "offer letter"],
   syllabus: ["syllabus", "topics", "learn", "cover", "covers", "include", "includes", "what will", "content", "curriculum", "skills"],
@@ -92,7 +92,9 @@ export function programAnswer(p, n, loggedIn = false, bonus = null) {
   // A rough estimate the admin typed ("2nd week of January"); never an exact date.
   const starts = String(p.startingFrom || "").trim();
   if (asked(n, "price")) facts.push(priceLine(p, loggedIn, bonus));
-  if (asked(n, "duration")) facts.push(dur ? `${p.title} runs for ${dur}.` : `The length of ${p.title} is on its page.`);
+  if (asked(n, "duration")) facts.push(isBcaSpecial(p.durationDays)
+    ? `${p.title} is a BCA Special program: 120 hours of training, completed within 60 days of its start.`
+    : dur ? `${p.title} runs for ${dur}.` : `The length of ${p.title} is on its page.`);
   if (asked(n, "start")) facts.push(starts ? `The next batch is expected to start ${starts} — we confirm the exact start after you enroll.` : "We confirm the batch start after you enroll.");
   if (asked(n, "test")) facts.push("There's no aptitude test for Training + Internship — you enroll online by paying the training fee, and that confirms your seat. Aptitude tests are only for Free Internship and Careers roles.");
   if (asked(n, "certificate")) {

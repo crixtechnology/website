@@ -1,4 +1,4 @@
-import { formatDuration } from "./duration.js";
+import { formatDurationShort } from "./duration.js";
 
 // Training + Internship tracks — and Free Internship roles — that share a
 // domain `group` (set in Admin) are one domain offered in several durations.
@@ -43,6 +43,6 @@ export function siblingsOf(item, items) {
   return groupVariants((items || []).filter((c) => groupKey(c) === key))[0]?.variants || [item];
 }
 
-// What the switch calls a duration: "3 months" (a track's length or a role's
-// Duration text), else its tag or title.
-export const variantLabel = (item) => formatDuration(item.durationDays) || String(item.duration || "").trim() || item.tag || item.title;
+// What the switch calls a duration: "3 months" or "BCA Special · 120 hrs" (a
+// track's length) or a role's Duration text, else its tag or title.
+export const variantLabel = (item) => formatDurationShort(item.durationDays) || String(item.duration || "").trim() || item.tag || item.title;

@@ -310,7 +310,7 @@ export function TrainingInternship() {
         <div className="wrap">
           <div className="grid3">
             {/* One card per domain: a domain offered in several durations is one card
-                with a duration switch (1 and 2 months share the BCA Special pill). */}
+                with a duration switch (3 months, 6 months, BCA Special). */}
             {loading ? <SkeletonCards count={3} /> : groupVariants(programs).map((g, i) => (
               <ProgramGroupCard key={g.key} variants={g.variants} i={i} ownedOf={hasAccess} wallet={wallet}
                 onBuy={handleBuy} onInquire={setInquireItem} onDetail={setDetailData} />

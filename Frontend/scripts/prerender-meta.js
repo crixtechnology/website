@@ -33,21 +33,25 @@ const ldScript = (id, data) => `<script type="application/ld+json" id="${id}">${
 const clip = (s, n = 158) => { s = String(s || "").replace(/\s+/g, " ").trim(); return s.length <= n ? s : s.slice(0, s.lastIndexOf(" ", n - 1)).replace(/[,;:\s—–-]+$/, "") + "…"; };
 
 // A program's name with its length — must match programTitle() in
-// src/hooks/usePageMeta.js. One domain is sold in 1 / 2 / 3 / 6 month versions
-// under the same title; without the length their pages had identical titles,
+// src/hooks/usePageMeta.js. One domain is sold in 3 / 6 month and BCA Special
+// versions under the same title; without the length their pages had identical titles,
 // H1s and descriptions.
-const DURATION_NAMES = { 15: "15 days", 30: "1 month", 60: "2 months", 90: "3 months", 180: "6 months" };
+// BCA Special: 120 hours, stored as 60 days (src/utils/duration.js).
+const isBca = (days) => Number(days) === 60;
+const DURATION_NAMES = { 15: "15 days", 30: "1 month", 60: "BCA Special (120 hours)", 90: "3 months", 180: "6 months" };
 function programTitle(c) {
   const n = Number(c.durationDays);
   if (!Number.isFinite(n) || n <= 0) return c.title;
   const length = DURATION_NAMES[n] || `${n} ${n === 1 ? "day" : "days"}`;
-  const already = new RegExp(`\\b(${String(n / 30)}[\\s-]*months?|${n}[\\s-]*days?)\\b`, "i");
+  const already = isBca(n)
+    ? /\b(bca[\s-]*special|120[\s-]*(hours?|hrs?))\b/i
+    : new RegExp(`\\b(${String(n / 30)}[\\s-]*months?|${n}[\\s-]*days?)\\b`, "i");
   return already.test(c.title) ? c.title : `${c.title} — ${length}`;
 }
 
 // What search results show for a program — must match programSeoTitle() and
-// programDescription() in src/hooks/usePageMeta.js. One domain's 1 / 2 / 3 / 6
-// month programs share their visible text, so the search title and snippet are
+// programDescription() in src/hooks/usePageMeta.js. One domain's 3 / 6 month
+// and BCA Special programs share their visible text, so the search title and snippet are
 // told apart by length, price and stipend. The stipend is tidied the way
 // stipendInfo() in src/utils/positions.js does it.
 function paidStipend(c) {
@@ -98,7 +102,7 @@ function programDescription(c) {
   const desc = String(c.desc || "").trim();
   const price = lowestPrice(c);
   const stipend = paidStipend(c);
-  const months = Math.round(Number(c.durationDays) / 30) || 0;
+  const months = isBca(c.durationDays) ? 0 : Math.round(Number(c.durationDays) / 30) || 0;
   const training = Number(c.stipendTrainingMonths) || 0;
   let lead = "";
   if (stipend && months && training > 0 && training < months) {
@@ -343,7 +347,7 @@ const openFreeRoles = freeInternships.openings.filter((o) => !(o.positions && o.
           description: c.desc || c.title,
           url: url(p),
           provider: { "@type": "Organization", name: "Crix Technology", url: seo.siteUrl },
-          hasCourseInstance: { "@type": "CourseInstance", courseMode: "online", ...(c.durationDays ? { courseWorkload: `P${c.durationDays}D` } : {}) },
+          hasCourseInstance: { "@type": "CourseInstance", courseMode: "online", ...(c.durationDays ? { courseWorkload: isBca(c.durationDays) ? "PT120H" : `P${c.durationDays}D` } : {}) },
           keywords: programKeywords(c).join(", "),
         },
       }],
@@ -366,7 +370,7 @@ const openFreeRoles = freeInternships.openings.filter((o) => !(o.positions && o.
   if (ON_PAGES) fs.writeFileSync(path.join(buildDir, "404.html"), appHtml);
 
   // 4. Sitemap: the static pages plus every live Training + Internship program's
-  // page — one per duration (1 / 2 / 3 / 6 months), since each is its own card and page.
+  // page — one per duration (3 / 6 months, BCA Special), since each is its own card and page.
   const today = new Date().toISOString().slice(0, 10);
   const entries = [
     ...Object.entries(seo.routes).map(([p, r]) => ({ loc: url(p), freq: r.changefreq || "monthly", pri: r.priority || "0.5" })),

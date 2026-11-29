@@ -1,4 +1,4 @@
-import { formatDuration } from "./duration.js";
+import { formatDuration, durationMonths, isBcaSpecial } from "./duration.js";
 
 // How many places a role or training track has, from the backend:
 // { total, filled, left }, or null when it doesn't state a number. Careers
@@ -44,7 +44,9 @@ const monthSpan = (from, to) => (from === to ? `month ${from}` : `months ${from}
 export function stipendSchedule(item) {
   const t = Number(item && item.stipendTrainingMonths) || 0;
   if (!item || !String(item.stipend || "").trim() || /^no stipend/i.test(item.stipend.trim()) || t < 1) return null;
-  const months = Math.round(Number(item.durationDays) / 30);
+  // BCA Special is counted in hours: no month-by-month schedule.
+  if (isBcaSpecial(item.durationDays)) return null;
+  const months = durationMonths(item.durationDays);
   if (months > 0 && t >= months) return null; // no paid month left: not a valid schedule
   const training = monthSpan(1, t);
   return {
@@ -85,9 +87,9 @@ export function stipendInfo(item) {
   text = text
     .replace(/(₹\s*)(\d{4,})/g, (_, sign, d) => `₹${groupINR(d)}`)
     .replace(/\s*-\s*(?=₹|\d)/g, " – ");
-  const months = Math.round(Number(item.durationDays) / 30) || null;
+  const months = durationMonths(item.durationDays) || null;
   let trainingMonths = Number(item.stipendTrainingMonths) || 0;
-  if (trainingMonths < 0 || (months && trainingMonths >= months)) trainingMonths = 0;
+  if (trainingMonths < 0 || (months && trainingMonths >= months) || isBcaSpecial(item.durationDays)) trainingMonths = 0;
   return { amount: text, per, months, trainingMonths };
 }
 

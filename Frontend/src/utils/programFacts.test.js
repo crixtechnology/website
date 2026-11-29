@@ -100,7 +100,8 @@ describe("stipend after a training period", () => {
     expect(facts({ stipend: "₹4,000/month", durationDays: 90, stipendTrainingMonths: 1 })).toMatchObject({
       Stipend: "₹4,000/month for months 2–3 (performance based)", "Training period": "Month 1 · no stipend",
     });
-    expect(facts({ stipend: "₹4,000/month", durationDays: 60, stipendTrainingMonths: 1 }).Stipend).toBe("₹4,000/month for month 2 (performance based)");
+    // BCA Special (60 days, counted in hours) has no month-by-month schedule.
+    expect(facts({ stipend: "₹4,000/month", durationDays: 60, stipendTrainingMonths: 1 }).Stipend).toBe("₹4,000/month (performance based)");
   });
   it("shows no training period when the stipend runs from month 1, or there is none", () => {
     expect(facts({ stipend: "₹4,000/month", durationDays: 90, stipendTrainingMonths: 0 })).not.toHaveProperty("Training period");

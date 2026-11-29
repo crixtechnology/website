@@ -456,8 +456,11 @@ router.post("/payment-requests/verify", async (req, res, next) => {
     if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
       return res.status(400).json({ ok: false, error: "Missing payment confirmation fields" });
     }
+    // Fail closed: an HMAC over an empty key is one anyone can compute.
+    const secret = process.env.RAZORPAY_KEY_SECRET || "";
+    if (!secret) return res.status(503).json({ ok: false, error: "Online payments aren't set up right now." });
     const expected = crypto
-      .createHmac("sha256", process.env.RAZORPAY_KEY_SECRET || "")
+      .createHmac("sha256", secret)
       .update(`${razorpay_order_id}|${razorpay_payment_id}`)
       .digest("hex");
     const sig = String(razorpay_signature);

@@ -10,6 +10,7 @@ const { careersStartup } = require("./utils/careersFirstRun");
 const { switchServicesOnce } = require("./utils/servicesSwitch");
 const { openTracksOnce } = require("./utils/tracksOpenOnce");
 const { cleanProgramSlugsOnce } = require("./utils/programSlugsOnce");
+const { bcaSpecialOnce } = require("./utils/bcaSpecialOnce");
 const { startBotDigest } = require("./utils/botDigest");
 const { startKeepAwake } = require("./utils/keepAwake");
 
@@ -73,5 +74,11 @@ connectWithRetry().then((connected) => {
   // Opens every existing track once, now that status is the applications switch (utils/tracksOpenOnce.js).
   if (connected) openTracksOnce().catch((e) => console.error("[tracks] opening existing tracks failed (will retry on next start):", e.message));
   // Clean "/programs/<domain>-<length>" addresses for existing programs, once; old ones redirect.
-  if (connected) cleanProgramSlugsOnce().catch((e) => console.error("[programs] cleaning program addresses failed (will retry on next start):", e.message));
+  // Then BCA Special (120 hours) takes over from the 1- and 2-month tracks, once (utils/bcaSpecialOnce.js).
+  if (connected) {
+    cleanProgramSlugsOnce()
+      .catch((e) => console.error("[programs] cleaning program addresses failed (will retry on next start):", e.message))
+      .then(() => bcaSpecialOnce())
+      .catch((e) => console.error("[programs] moving 1- and 2-month tracks to BCA Special failed (will retry on next start):", e.message));
+  }
 });

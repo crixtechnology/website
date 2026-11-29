@@ -23,7 +23,7 @@ import { useTouched, focusFirstError } from "../hooks/useTouched.js";
 import { variantLabel } from "../utils/variants.js";
 import { TIER_ORDER, offeredTiers, planPrice, listPrice, offPercent, formatINR, isOpenForBuy, tierLabel } from "../utils/tiers.js";
 import { startsInFuture, formatStartDate } from "../utils/startDate.js";
-import { formatDuration } from "../utils/duration.js";
+import { formatDuration, isBcaSpecial } from "../utils/duration.js";
 import { walletOffPrice } from "../hooks/useWalletCredit.js";
 import { programTitle } from "../hooks/usePageMeta.js";
 import { usePriceText, useVisitorBonus, bonusOff } from "../hooks/usePriceText.js";
@@ -500,11 +500,9 @@ export function PlanCards({ plans, onChoose, ownedTier, onUpgrade, readOnly = fa
    variants: the domain's tracks, shortest first (utils/variants.js). Either
    onPick(index) — the card switches in place — or hrefOf(variant), which makes
    each option a link (a track's own page links to its other durations). */
-// The 1- and 2-month lengths are short programs meant for BCA students: when a
-// domain has both, they share one "BCA Special" pill whose popup (on hover, or
-// a tap on a phone) picks between them.
-const BCA_DAYS = [30, 60];
-const isBcaLength = (v) => BCA_DAYS.includes(Number(v && v.durationDays));
+// BCA Special (120 hours, a short program for BCA students — utils/duration.js)
+// is always the last pill.
+const isBcaLength = (v) => isBcaSpecial(v && v.durationDays);
 
 export function DurationSwitch({ variants, active, onPick, hrefOf, label = "Duration" }) {
   if (!variants || variants.length < 2) return null;
@@ -535,16 +533,11 @@ export function DurationSwitch({ variants, active, onPick, hrefOf, label = "Dura
     );
   };
   const all = variants.map((v, n) => n);
-  const bca = all.filter((n) => isBcaLength(variants[n]) && !isStipendTwin(variants[n]));
-  const grouped = bca.length >= 2;
   // Order: the other lengths, then the stipend option(s), then BCA Special last.
-  const plain = all.filter((n) => !isStipendTwin(variants[n]) && !(grouped && bca.includes(n)));
+  const bca = all.filter((n) => isBcaLength(variants[n]) && !isStipendTwin(variants[n]));
+  const plain = all.filter((n) => !isStipendTwin(variants[n]) && !bca.includes(n));
   const stipend = all.filter((n) => isStipendTwin(variants[n]));
-  const items = [
-    ...plain.map((n) => option(variants[n], n)),
-    ...stipend.map((n) => option(variants[n], n)),
-    ...(grouped ? [<BcaSpecialPill key="bca" options={bca} active={active} variants={variants} option={option} />] : []),
-  ];
+  const items = [...plain, ...stipend, ...bca].map((n) => option(variants[n], n));
   // A thin "|" between the pills so each one reads as separate (decorative only).
   return (
     <PillRow label={label}>
@@ -577,38 +570,6 @@ function PillRow({ label, children }) {
     return () => ro.disconnect();
   });
   return <div ref={ref} className="duration-switch" role="group" aria-label={label}>{children}</div>;
-}
-
-function BcaSpecialPill({ options, active, variants, option }) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef(null);
-  const on = options.includes(active);
-  // A tap outside (or Escape) closes it; hovering away closes it on a mouse.
-  useEffect(() => {
-    if (!open) return undefined;
-    const away = (e) => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
-    const esc = (e) => { if (e.key === "Escape") setOpen(false); };
-    document.addEventListener("pointerdown", away);
-    document.addEventListener("keydown", esc);
-    return () => { document.removeEventListener("pointerdown", away); document.removeEventListener("keydown", esc); };
-  }, [open]);
-  const mouse = (e) => e.pointerType === "mouse";
-  return (
-    <span ref={ref} className={`duration-group${open ? " open" : ""}`}
-      onPointerEnter={(e) => { if (mouse(e)) setOpen(true); }}
-      onPointerLeave={(e) => { if (mouse(e)) setOpen(false); }}>
-      <button type="button" className={`duration-opt duration-opt--group${on ? " on" : ""}`} aria-haspopup="true" aria-expanded={open}
-        onClick={() => setOpen(true)}>
-        BCA Special{on && <span className="duration-opt-sub"> · {variantLabel(variants[active])}</span>}
-        <span className="duration-caret" aria-hidden="true">▾</span>
-      </button>
-      {open && (
-        <span className="duration-pop" role="group" aria-label="BCA Special: choose a duration">
-          {options.map((n) => option(variants[n], n, " duration-pop-opt", () => setOpen(false)))}
-        </span>
-      )}
-    </span>
-  );
 }
 
 /* ---------- TrainingCard: a Training + Internship track ----------
@@ -754,12 +715,16 @@ export function SignupBonusPopup({ bonus }) {
 }
 
 // The length a card opens on: 3 months (the one without a stipend twin's
-// stipend, when there are two), else the shortest.
+// stipend, when there are two), else the shortest — but BCA Special (the last
+// pill) only when it's the only length.
 const DEFAULT_DAYS = 90;
 function defaultVariant(variants) {
   const paysStipend = (v) => { const info = stipendInfo(v); return !!info && !info.none; };
   const three = (variants || []).map((v, n) => n).filter((n) => Number(variants[n].durationDays) === DEFAULT_DAYS);
-  if (!three.length) return 0;
+  if (!three.length) {
+    const notBca = (variants || []).findIndex((v) => !isBcaSpecial(v.durationDays));
+    return notBca < 0 ? 0 : notBca;
+  }
   return three.find((n) => !paysStipend(variants[n])) ?? three[0];
 }
 

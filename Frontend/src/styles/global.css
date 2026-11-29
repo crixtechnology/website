@@ -927,14 +927,6 @@ body.no-copy img{-webkit-user-drag:none}
 .duration-opt--stipend{color:#f5c451}
 .duration-opt--stipend.on{background:#f5c451;color:#04170c}
 .duration-opt.on .duration-opt-tag{background:rgba(4,23,12,.18);color:#04170c}
-.duration-group{position:relative;display:inline-flex}
-.duration-caret{display:inline-block;margin-left:6px;font-size:.7em;transition:transform .2s}
-.duration-group.open .duration-caret{transform:rotate(180deg)}
-.duration-pop{position:absolute;top:calc(100% + 6px);left:0;z-index:20;display:flex;flex-direction:column;gap:2px;min-width:100%;padding:4px;border:1px solid var(--line);border-radius:14px;background:var(--panel);box-shadow:0 12px 28px rgba(0,0,0,.35);animation:durationPop .16s ease-out}
-.duration-pop::before{content:"";position:absolute;left:0;right:0;top:-8px;height:8px}
-.duration-pop-opt{text-align:left;white-space:nowrap;border-radius:10px}
-@keyframes durationPop{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
-@media (prefers-reduced-motion:reduce){.duration-pop{animation:none}.duration-caret{transition:none}}
 
 /* ---------- Training + Internship: duration filter capsules + card fee ---------- */
 .filter-empty{color:var(--muted);margin:8px 0 0}

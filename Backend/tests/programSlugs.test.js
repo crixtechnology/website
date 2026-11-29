@@ -21,6 +21,7 @@ afterAll(async () => { await teardownTestDb(); });
 it("builds the address from the domain and the length", () => {
   expect(programSlugBase({ title: "MERN Stack Developer", group: "MERN Stack", durationDays: 90 })).toBe("mern-stack-3-months");
   expect(programSlugBase({ title: "Data Science / Analytics", durationDays: 30 })).toBe("data-science-analytics-1-month");
+  expect(programSlugBase({ title: "Web Basics", group: "Web", durationDays: 60 })).toBe("web-bca-special");
   expect(programSlugBase({ title: "Cyber Security", durationDays: 45 })).toBe("cyber-security-45-days");
   expect(programSlugBase({ title: "Open Track" })).toBe("open-track");
 });

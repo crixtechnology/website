@@ -1,6 +1,6 @@
 # Training + Internship tracks: what to type in Admin
 
-Five tracks for the Training + Internship page (`/training-internship`), in domains that match the free internship roles (those are not set up in Admin; see `free-internship-roles.md`). Each domain is offered in **two durations, 3 months and 6 months** (you can also add 1 month and 2 months), and **each duration is its own card** on the site. Visitors pick a length with the filter on top of the page: All, 1 month, 2 months, 3 months, 6 months.
+Five tracks for the Training + Internship page (`/training-internship`), in domains that match the free internship roles (those are not set up in Admin; see `free-internship-roles.md`). Each domain is offered in **two durations, 3 months and 6 months** (you can also add **BCA Special** — a 120-hour program for BCA students, with 60 days to complete it), all of a domain's durations sharing **one card** on the site. Visitors pick a length with the duration pills on the card: 3 months, 6 months, BCA Special. 1-month and 2-month programs are no longer offered.
 
 Go to **Admin → Training + Internship → Add a Training + Internship track**. Fill in one track, press **Create**, then do the next. That's 10 entries in all (5 domains × 2 durations).
 
