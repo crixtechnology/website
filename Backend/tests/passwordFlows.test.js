@@ -228,16 +228,28 @@ describe("Google accounts get a starter password they can view after an OTP", ()
     expect(again.body.code).toBe("NOT_REVEALABLE");
   });
 
-  it("leaves a password account that links Google alone, and can't reveal a self-chosen password", async () => {
+  it("replaces a login-form password when Google is linked, and ends the session it opened", async () => {
+    // The login form never proves the email belongs to whoever typed it: a
+    // password set there must stop working once the real owner signs in with Google.
     const pw = await makeUser("linkme@example.com", "MyRealPassword1");
+    await prisma.user.update({ where: { id: pw.id }, data: { activeSessionId: "attacker-session", activeSessionLastSeenAt: new Date() } });
     mockVerifyIdToken.mockResolvedValue(googleProfile("linkme@example.com", "g-2"));
     const res = await request(app).post("/api/auth/google").send({ credential: "tok", ageConfirmed: true });
-    expect(res.body.user).toMatchObject({ hasPassword: true, hasDefaultPassword: false, isGoogleAccount: true });
+    expect(res.status).toBe(200);
+    expect(res.body.user).toMatchObject({ hasPassword: true, hasDefaultPassword: true, isGoogleAccount: true });
     const row = await prisma.user.findUnique({ where: { id: pw.id } });
-    expect(row.passwordHash).toEqual(pw.passwordHash);
+    expect(row.passwordHash).not.toEqual(pw.passwordHash);
+    expect(row.activeSessionId).not.toBe("attacker-session");
+    const oldLogin = await request(app).post("/api/auth/login").send({ email: "linkme@example.com", password: "MyRealPassword1" });
+    expect(oldLogin.status).toBe(401);
+    // The owner can look up the new starter password (after an emailed code).
     const reveal = await request(app).post("/api/auth/password/reveal/request").set(auth(res.body.token));
-    expect(reveal.status).toBe(400);
-    expect(reveal.body.code).toBe("NOT_REVEALABLE");
+    expect(reveal.status).toBe(200);
+  });
+
+  it("answers 400, not 500, when login is sent something that isn't text", async () => {
+    const bad = await request(app).post("/api/auth/login").send({ email: { a: 1 }, password: 12345678 });
+    expect(bad.status).toBe(400);
   });
 
   it("gives an older Google-only account (no password yet) one on its next Google sign-in", async () => {

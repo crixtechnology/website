@@ -211,6 +211,9 @@ export default function App() {
             <Route path="/careers" element={<Careers />} />
             <Route path="/free-internships" element={<FreeInternships />} />
             <Route path="/bca-internships" element={<Navigate to="/free-internships" replace />} />
+            {/* Short addresses people type for the legal pages. */}
+            <Route path="/terms" element={<Navigate to="/terms-of-service" replace />} />
+            <Route path="/privacy" element={<Navigate to="/privacy-policy" replace />} />
             <Route path="/contact" element={<Contact />} />
             <Route path="/privacy-policy" element={<PrivacyPolicy />} />
             <Route path="/terms-of-service" element={<TermsOfService />} />

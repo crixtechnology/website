@@ -252,7 +252,7 @@ export const trainingStages = [
     title: "Training + Internship",
     desc: "Mentored, fully virtual training on real tasks, on the track and length you pick. Enroll and pay online from the program's card — it opens in My Dashboard the moment you've paid.",
     points: ["Offer letter", "Training certificate", "Letter of Recommendation (LOR)", "Mentor support throughout", "Real project tasks", "Learn from industry experts", "A resume boost"],
-    facts: ["1 · 2 · 3 · 6 months", "Pay online · wallet credit applies"],
+    facts: ["3 · 6 months · BCA Special (120 hrs)", "Pay online · wallet credit applies"],
   },
   {
     tag: "Extras · Some programs",

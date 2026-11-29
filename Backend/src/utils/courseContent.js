@@ -55,6 +55,11 @@ function parseCourseContent(body) {
     if (typeof b[key] !== "string" || b[key].length > 190) return { ok: false, error: `${label} must be text (up to 190 characters).` };
     data[key] = b[key].trim();
   }
+  // "Starts on" is shown to everyone, logged in or not: a price typed there
+  // would show the full fee that the card hides from logged-out visitors.
+  if (data.startingFrom && /₹|\brs\.?\s*\d|\binr\b/i.test(data.startingFrom)) {
+    return { ok: false, error: "Starts on is for when the batch starts (e.g. \"2nd week of January\") — put the fee in the plan's price, not here." };
+  }
 
   // Extras only some programs include: yes/no switches.
   for (const [key, label] of Object.entries(FLAG_FIELDS)) {

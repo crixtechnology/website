@@ -6,6 +6,7 @@
 import { offeredTiers, planPrice, listPrice, offPercent, formatINR, maskINR, isOpenForBuy, tierLabel } from "../utils/tiers.js";
 import { formatDuration, isBcaSpecial } from "../utils/duration.js";
 import { bonusOff } from "../hooks/usePriceText.js";
+import { looksLikePrice } from "../utils/positions.js";
 
 // Title words too common to tell one program from another.
 const GENERIC = new Set([
@@ -90,7 +91,7 @@ export function programAnswer(p, n, loggedIn = false, bonus = null) {
   const facts = [];
   const dur = formatDuration(p.durationDays);
   // A rough estimate the admin typed ("2nd week of January"); never an exact date.
-  const starts = String(p.startingFrom || "").trim();
+  const starts = looksLikePrice(p.startingFrom) ? "" : String(p.startingFrom || "").trim();
   if (asked(n, "price")) facts.push(priceLine(p, loggedIn, bonus));
   if (asked(n, "duration")) facts.push(isBcaSpecial(p.durationDays)
     ? `${p.title} is a BCA Special program: 120 hours of training, completed within 60 days of its start.`

@@ -109,3 +109,12 @@ describe("stipend after a training period", () => {
     expect(facts({ stipend: "₹4,000/month", durationDays: 60, stipendTrainingMonths: 2 }).Stipend).toBe("₹4,000/month (performance based)");
   });
 });
+
+describe("Starts on never shows a price", () => {
+  const startsOn = (text) => Object.fromEntries(programFacts({ startingFrom: text }))["Starts on"];
+  it("shows an estimate, but leaves out a fee typed there by mistake", () => {
+    expect(startsOn("2nd week of January")).toBe("2nd week of January");
+    expect(startsOn("₹4,999")).toBeUndefined();
+    expect(startsOn("Rs 4999")).toBeUndefined();
+  });
+});

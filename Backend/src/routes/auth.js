@@ -13,7 +13,7 @@ const { hasLiveSession } = require("../utils/sessionPolicy");
 const { sendWelcomeEmail } = require("../utils/mailer");
 const { getCareerSettings } = require("../utils/careerSettings");
 const { respondNoEarlierThan } = require("../utils/authTiming");
-const { publicUser, ensureDefaultPassword, nameFromEmail, educationData } = require("../utils/accounts");
+const { publicUser, ensureDefaultPassword, secureOnGoogleLink, nameFromEmail, educationData } = require("../utils/accounts");
 const { grantSignupBonus, claimSignupBonus } = require("../utils/wallet");
 
 const router = express.Router();
@@ -121,6 +121,11 @@ router.post("/login", authLimiter, async (req, res, next) => {
   try {
     const { email, password, createAccount, ageConfirmed } = req.body || {};
     if (!email || !password) {
+      return res.status(400).json({ ok: false, error: "Email and password are required" });
+    }
+    // Text only: a number or object here made bcrypt throw (a 500), and a
+    // huge password is just work for the server.
+    if (typeof email !== "string" || typeof password !== "string" || email.length > 254 || password.length > 1024) {
       return res.status(400).json({ ok: false, error: "Email and password are required" });
     }
     // Deliberately NOT rejecting long passwords here the way signup does —
@@ -261,8 +266,10 @@ router.post("/google", authLimiter, async (req, res, next) => {
       welcome(user);
     } else if (!user.googleId) {
       // Existing email/password account signing in with Google for the
-      // first time — link it rather than creating a duplicate.
-      user = await prisma.user.update({ where: { id: user.id }, data: { googleId: payload.sub } });
+      // first time — link it rather than creating a duplicate. Google proves
+      // the address; the password set from the login form didn't, so it is
+      // replaced and any session it opened is ended (utils/accounts.js).
+      user = await secureOnGoogleLink(user, payload.sub);
       // Google has verified this email, so a bonus held for verification is released.
       await claimSignupBonus(user.id).catch((e) => console.error("[auth] signup bonus release failed:", e.message));
     }

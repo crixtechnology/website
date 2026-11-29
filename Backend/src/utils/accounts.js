@@ -126,4 +126,27 @@ async function ensureDefaultPassword(user) {
   return prisma.user.findUnique({ where: { id: user.id } });
 }
 
-module.exports = { publicUser, ensureDefaultPassword, profileMissing, rejectIfProfileIncomplete, nameFromEmail, SEMESTERS, educationMissing, educationData };
+// Linking Google to an existing email account for the first time. The login
+// form makes an account for any email without proving the address is the
+// typer's, so someone could create one in another person's name, pick its
+// password, and wait: once the real owner signs in with Google (which DOES
+// prove the address), that password must stop working and any session it
+// opened must end. The owner gets a fresh starter password instead (shown in
+// Profile after an emailed code), exactly as a new Google account does.
+async function secureOnGoogleLink(user, googleId) {
+  const plain = generateDefaultPassword();
+  const passwordHash = await bcrypt.hash(plain, 10);
+  return prisma.user.update({
+    where: { id: user.id },
+    data: {
+      googleId,
+      passwordHash,
+      defaultPasswordEnc: encryptPassword(plain),
+      mustChangePassword: false,
+      activeSessionId: null,
+      activeSessionLastSeenAt: null,
+    },
+  });
+}
+
+module.exports = { publicUser, ensureDefaultPassword, secureOnGoogleLink, profileMissing, rejectIfProfileIncomplete, nameFromEmail, SEMESTERS, educationMissing, educationData };
