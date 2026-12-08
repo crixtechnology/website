@@ -43,6 +43,29 @@ export function siblingsOf(item, items) {
   return groupVariants((items || []).filter((c) => groupKey(c) === key))[0]?.variants || [item];
 }
 
+// The one page of a track's durations that search engines are told to list
+// (its canonical address): the 3-month version, or — if the track has none —
+// its shortest. The 3 / 6 month and BCA Special pages share almost all their
+// text, so Google treated them as duplicates of each other ("Duplicate, Google
+// chose different canonical than user"); naming one main page stops that.
+// Ties go to the shorter, then alphabetically first, address, so it never
+// depends on list order. Must match mainVariant() in scripts/prerender-meta.js.
+const MAIN_DAYS = 90;
+export function mainVariant(variants) {
+  const list = (variants || []).filter((v) => v && v.slug);
+  if (!list.length) return null;
+  const rank = (v) => [daysOf(v) === MAIN_DAYS ? 0 : 1, daysOf(v), v.slug.length, v.slug];
+  return [...list].sort((a, b) => {
+    const ra = rank(a);
+    const rb = rank(b);
+    for (let i = 0; i < ra.length; i += 1) {
+      if (ra[i] < rb[i]) return -1;
+      if (ra[i] > rb[i]) return 1;
+    }
+    return 0;
+  })[0];
+}
+
 // What the switch calls a duration: "3 months" or "BCA Special · 120 hrs" (a
 // track's length) or a role's Duration text, else its tag or title.
 export const variantLabel = (item) => formatDurationShort(item.durationDays) || String(item.duration || "").trim() || item.tag || item.title;

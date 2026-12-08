@@ -164,7 +164,9 @@ export function useJsonLd(id, data) {
 // which per React's child-before-parent effect order runs AFTER the
 // wrapped page's own usePageMeta) would reset those straight back to the
 // site defaults right after the child page set its own.
-export function usePageMeta({ title, description, image, crumbs, keywords } = {}) {
+// `canonicalPath`: a different page this one is a version of (one duration of a
+// track points at the track's main page), else this page's own address.
+export function usePageMeta({ title, description, image, crumbs, keywords, canonicalPath } = {}) {
   const keywordText = Array.isArray(keywords) && keywords.length ? keywords.join(", ") : "";
   useEffect(() => {
     if (!title && !description) return;
@@ -191,6 +193,7 @@ export function usePageMeta({ title, description, image, crumbs, keywords } = {}
     setMetaTag("name", "twitter:image", ogImage);
     const url = canonicalUrl();
     setMetaTag("property", "og:url", url);
+    const canonicalHref = canonicalPath ? canonicalUrl(canonicalPath) : url;
 
     let canonical = document.querySelector('link[rel="canonical"]');
     if (!canonical) {
@@ -198,8 +201,8 @@ export function usePageMeta({ title, description, image, crumbs, keywords } = {}
       canonical.setAttribute("rel", "canonical");
       document.head.appendChild(canonical);
     }
-    canonical.setAttribute("href", url);
-  }, [title, description, image, keywordText]);
+    canonical.setAttribute("href", canonicalHref);
+  }, [title, description, image, keywordText, canonicalPath]);
 
   useJsonLd("breadcrumb-jsonld", crumbs && crumbs.length > 1 ? {
     "@context": "https://schema.org",
