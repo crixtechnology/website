@@ -67,3 +67,25 @@ it("lists every old address with where it lives now, for the website's 301 redir
   // Not mistaken for a program called "slug-redirects".
   expect(res.body.course).toBeUndefined();
 });
+
+it("removes the old Android address's link to Data Science once, and leaves other old addresses alone", async () => {
+  const { removeAndroidRedirectOnce } = require("../src/utils/androidRedirectOnce");
+  const tag = `a${Date.now()}`;
+  const ds = await prisma.course.create({ data: { type: "internship", title: `Data ${tag}`, desc: "", slug: `data-${tag}-3-months`, durationDays: 90 } });
+  await prisma.courseSlugRedirect.createMany({ data: [
+    { oldSlug: "android-development", courseId: ds.id },
+    { oldSlug: `data-${tag}`, courseId: ds.id },
+  ] });
+
+  expect(await removeAndroidRedirectOnce()).toEqual({ ran: true, removed: 1 });
+  const list = (await request(app).get("/api/courses/slug-redirects")).body.redirects.map((r) => r.from);
+  expect(list).not.toContain("/programs/android-development");
+  expect(list).toContain(`/programs/data-${tag}`);
+  // The old address no longer opens Data Science.
+  expect((await request(app).get("/api/courses/android-development")).status).toBe(404);
+
+  // Once only: a link made again later is kept.
+  await prisma.courseSlugRedirect.create({ data: { oldSlug: "android-development", courseId: ds.id } });
+  expect(await removeAndroidRedirectOnce()).toEqual({ ran: false, reason: "already done" });
+  expect(await prisma.courseSlugRedirect.count({ where: { oldSlug: "android-development" } })).toBe(1);
+});
