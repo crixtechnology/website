@@ -16,6 +16,10 @@
 /terms            /terms-of-service     301
 /privacy          /privacy-policy       301
 
+# The Android track was retired: its old address goes to the list of tracks.
+# (Remove this if an Android track comes back at /programs/android-development.)
+/programs/android-development  /training-internship  301
+
 # App-only pages (logged-in areas): the app with a 200, not the 404 page.
 /dashboard    /app  200
 /dashboard/*  /app  200

@@ -11,6 +11,7 @@ const { switchServicesOnce } = require("./utils/servicesSwitch");
 const { openTracksOnce } = require("./utils/tracksOpenOnce");
 const { cleanProgramSlugsOnce } = require("./utils/programSlugsOnce");
 const { bcaSpecialOnce } = require("./utils/bcaSpecialOnce");
+const { removeAndroidRedirectOnce } = require("./utils/androidRedirectOnce");
 const { startBotDigest } = require("./utils/botDigest");
 const { startKeepAwake } = require("./utils/keepAwake");
 
@@ -79,6 +80,9 @@ connectWithRetry().then((connected) => {
     cleanProgramSlugsOnce()
       .catch((e) => console.error("[programs] cleaning program addresses failed (will retry on next start):", e.message))
       .then(() => bcaSpecialOnce())
-      .catch((e) => console.error("[programs] moving 1- and 2-month tracks to BCA Special failed (will retry on next start):", e.message));
+      .catch((e) => console.error("[programs] moving 1- and 2-month tracks to BCA Special failed (will retry on next start):", e.message))
+      // The old Android address stops pointing at Data Science, once (utils/androidRedirectOnce.js).
+      .then(() => removeAndroidRedirectOnce())
+      .catch((e) => console.error("[programs] removing the old Android address link failed (will retry on next start):", e.message));
   }
 });
