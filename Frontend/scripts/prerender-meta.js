@@ -143,11 +143,12 @@ function setAttr(html, tagRegex, attr, value, label) {
 }
 
 // One page: { path, title, description, h1, crumbs: [{name, path}], ld: [{id, data}] }
+// `canonicalPath` (optional): the page this one is a version of — see mainVariant().
 function pageHtml(pg) {
   let html = template;
   html = html.replace(/<title>[^<]*<\/title>/, `<title>${esc(pg.title)}</title>`);
   html = setAttr(html, /<meta name="description"[^>]*>/, "content", pg.description, "meta description");
-  html = setAttr(html, /<link rel="canonical"[^>]*>/, "href", url(pg.path), "canonical");
+  html = setAttr(html, /<link rel="canonical"[^>]*>/, "href", url(pg.canonicalPath || pg.path), "canonical");
   html = setAttr(html, /<meta property="og:url"[^>]*>/, "content", url(pg.path), "og:url");
   html = setAttr(html, /<meta property="og:title"[^>]*>/, "content", pg.title, "og:title");
   html = setAttr(html, /<meta property="og:description"[^>]*>/, "content", pg.description, "og:description");
@@ -219,6 +220,64 @@ async function livePrograms() {
     }
   }
   return [];
+}
+
+// Old program addresses (renamed programs) and where they live now, from the
+// backend. On Cloudflare Pages they become 301 rules in _redirects; without them
+// an old address was answered with a 404 before the app moved the visitor on,
+// and Google reported it as "Not found (404)". Same wake-up allowance as above.
+async function slugRedirects() {
+  const api = process.env.REACT_APP_API_URL;
+  if (!api || (HOSTED && /localhost|127\.0\.0\.1/.test(api))) return [];
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 60000);
+    try {
+      const res = await fetch(`${api.replace(/\/+$/, "")}/courses/slug-redirects`, { signal: ctrl.signal });
+      const json = await res.json();
+      const safe = (p) => typeof p === "string" && /^\/[a-z0-9/-]+$/.test(p);
+      return (json.ok && Array.isArray(json.redirects) ? json.redirects : []).filter((r) => r && safe(r.from) && safe(r.to) && r.from !== r.to);
+    } catch (e) {
+      console.warn(`prerender-meta: slug redirects fetch attempt ${attempt} failed (${e.name === "AbortError" ? "timed out" : e.message})`);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  return [];
+}
+
+// One domain (Admin "group") is sold in several durations whose pages share
+// almost all their text; each points search engines at one main page (its
+// canonical): the 3-month version, else the shortest; ties to the shorter, then
+// alphabetically first, address. Must match mainVariant() in src/utils/variants.js.
+// Returns a Map of slug -> main slug, for programs that have one.
+function mainPages(programs) {
+  const groups = new Map();
+  for (const c of programs) {
+    const g = String(c.group || "").trim().toLowerCase();
+    if (!g || isFreeProgram(c)) continue;
+    const key = `${c.type || ""}:${g}`;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(c);
+  }
+  const days = (c) => (c.durationDays ? Number(c.durationDays) : Infinity);
+  const rank = (c) => [days(c) === 90 ? 0 : 1, days(c), c.slug.length, c.slug];
+  const cmp = (a, b) => {
+    const ra = rank(a);
+    const rb = rank(b);
+    for (let i = 0; i < ra.length; i++) {
+      if (ra[i] < rb[i]) return -1;
+      if (ra[i] > rb[i]) return 1;
+    }
+    return 0;
+  };
+  const main = new Map();
+  for (const list of groups.values()) {
+    if (list.length < 2) continue;
+    const top = [...list].sort(cmp)[0];
+    list.forEach((c) => main.set(c.slug, top.slug));
+  }
+  return main;
 }
 
 // Every plan priced at ₹0 — must match isFreeProgram() in src/utils/tiers.js.
@@ -325,8 +384,10 @@ const openFreeRoles = freeInternships.openings.filter((o) => !(o.positions && o.
 
   // 2. One page per live course/internship.
   const programs = await livePrograms();
+  const mainOf = mainPages(programs);
   for (const c of programs) {
     const p = `/programs/${c.slug}`;
+    const main = mainOf.get(c.slug);
     const kind = c.type === "internship" ? "Training + Internship" : "Course";
     const name = programTitle(c);
     // Same text as programDescription() / programSeoTitle() in src/hooks/usePageMeta.js.
@@ -335,6 +396,7 @@ const openFreeRoles = freeInternships.openings.filter((o) => !(o.positions && o.
       path: p,
       title: programSeoTitle(c),
       description,
+      canonicalPath: main && main !== c.slug ? `/programs/${main}` : undefined,
       h1: `${kind}: ${name}`,
       keywords: programKeywords(c),
       crumbs: [{ name: "Home", path: "/" }, { name: "Training + Internship", path: "/training-internship" }, { name, path: p }],
@@ -369,15 +431,25 @@ const openFreeRoles = freeInternships.openings.filter((o) => !(o.positions && o.
   // Without a 404.html, Pages would answer such addresses with the home page.
   if (ON_PAGES) fs.writeFileSync(path.join(buildDir, "404.html"), appHtml);
 
-  // 4. Sitemap: the static pages plus every live Training + Internship program's
-  // page — one per duration (3 / 6 months, BCA Special), since each is its own card and page.
+  // 4. Old program addresses: permanent redirects to where each lives now.
+  //    Cloudflare Pages reads build/_redirects (copied from public/), where
+  //    these are added after the hand-written rules.
+  const moved = await slugRedirects();
+  const redirectsFile = path.join(buildDir, "_redirects");
+  if (moved.length && fs.existsSync(redirectsFile)) {
+    fs.appendFileSync(redirectsFile, `\n# Old program addresses (added by scripts/prerender-meta.js from the backend).\n${moved.map((r) => `${r.from}  ${r.to}  301`).join("\n")}\n`);
+  }
+
+  // 5. Sitemap: the static pages plus each live Training + Internship track's
+  // main page. A track's other durations point at that page (canonical), so
+  // only the main one is listed — a sitemap should list only canonical addresses.
   const today = new Date().toISOString().slice(0, 10);
   const entries = [
     ...Object.entries(seo.routes).map(([p, r]) => ({ loc: url(p), freq: r.changefreq || "monthly", pri: r.priority || "0.5" })),
     // Only Training + Internship programs are listed on the site now — courses stay out.
     // A program's lastmod is when it was last edited in Admin, not the build date,
     // so search engines can tell which pages really changed.
-    ...programs.filter((c) => c.type === "internship" && !isFreeProgram(c)).map((c) => ({
+    ...programs.filter((c) => c.type === "internship" && !isFreeProgram(c) && (!mainOf.has(c.slug) || mainOf.get(c.slug) === c.slug)).map((c) => ({
       loc: url(`/programs/${c.slug}`), freq: "weekly", pri: "0.8",
       mod: /^\d{4}-\d{2}-\d{2}/.test(String(c.updatedAt || "")) ? String(c.updatedAt).slice(0, 10) : undefined,
     })),
@@ -385,10 +457,10 @@ const openFreeRoles = freeInternships.openings.filter((o) => !(o.positions && o.
   fs.writeFileSync(path.join(buildDir, "sitemap.xml"), `<?xml version="1.0" encoding="UTF-8"?>
 <!-- Generated by scripts/prerender-meta.js on each build: the pages in
      src/data/seo.json, plus the page of every live Training + Internship
-     program (one per duration) when the backend was reachable at build time. -->
+     track's main page when the backend was reachable at build time. -->
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
 ${entries.map((e) => `  <url><loc>${e.loc}</loc><lastmod>${e.mod || today}</lastmod><changefreq>${e.freq}</changefreq><priority>${e.pri}</priority></url>`).join("\n")}
 </urlset>
 `);
-  console.log(`prerender-meta: wrote ${written} page files (${programs.length} course/internship pages) + app.html + sitemap.xml (${entries.length} URLs)`);
+  console.log(`prerender-meta: wrote ${written} page files (${programs.length} course/internship pages) + app.html + sitemap.xml (${entries.length} URLs) + ${moved.length} old-address redirects`);
 })().catch((e) => { console.error(e); process.exit(1); });

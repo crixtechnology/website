@@ -4,7 +4,7 @@ import {
   Reveal, InfoCard, BenefitIcon, Logo, BuyModal, InquiryModal, DetailModal, ServiceInquiryModal, UpgradeModal, PlanCards, Alert, Marquee, RotatingWord, Counter, Hero3D, Aurora, LiveDevice, SkeletonCards, SectionIndex, CopyButton, burstConfetti, REDUCED,
   DownloadPdfButton, TrainingContact, ProgramGroupCard, DurationSwitch, SignupBonusPopup,
 } from "../components/ui.jsx";
-import { groupVariants, siblingsOf } from "../utils/variants.js";
+import { groupVariants, siblingsOf, mainVariant } from "../utils/variants.js";
 import {
   site, hero, internships, services, process, benefits, trainingStages, selectionCriteria, stats, about, legal,
   techStack, clientProcess, engagementModels, expertise, whyCrix, company, programDeliverables, fallbackPrograms,
@@ -448,7 +448,11 @@ export function CourseDetail() {
   const fullTitle = programTitle(course);
   // Search engines see the page logged out: the fee after the signup bonus.
   const visitorBonus = useVisitorBonus();
+  // The track's main duration page (utils/variants.js mainVariant) is the one
+  // search engines are told to list; the other durations point at it.
+  const mainOfTrack = course && siblings.length > 1 ? mainVariant(siblings) : null;
   usePageMeta({
+    canonicalPath: mainOfTrack && mainOfTrack.slug !== course.slug ? `/programs/${mainOfTrack.slug}` : undefined,
     title: course ? programSeoTitle(course) : "Programs | Crix Technology",
     description: course ? programDescription(course, visitorBonus) : undefined,
     crumbs: course ? [{ name: "Home", path: "/" }, { name: "Training + Internship", path: "/training-internship" }, { name: fullTitle, path: `/programs/${slug}` }] : null,

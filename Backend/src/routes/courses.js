@@ -53,6 +53,29 @@ router.get("/courses", async (req, res, next) => {
   }
 });
 
+// Every old program address and where it lives now, for the website's build
+// (Frontend/scripts/prerender-meta.js), which turns them into permanent (301)
+// redirects. Without them the static host answered an old address with a 404
+// before the app moved the visitor on, so search engines dropped it as "not
+// found". An old address whose program is no longer listed goes to the
+// Training + Internship page. Must stay above /courses/:slug.
+router.get("/courses/slug-redirects", async (req, res, next) => {
+  try {
+    const rows = await prisma.courseSlugRedirect.findMany({
+      orderBy: { oldSlug: "asc" },
+      include: { course: { select: { slug: true, type: true, durationDays: true } } },
+    });
+    const listed = (c) => isProgram(c) && !RETIRED_DURATION_DAYS.includes(Number(c.durationDays));
+    const redirects = rows
+      .filter((r) => r.oldSlug !== (r.course && r.course.slug))
+      .map((r) => ({ from: `/programs/${r.oldSlug}`, to: listed(r.course) ? `/programs/${r.course.slug}` : "/training-internship" }));
+    res.set("Cache-Control", "public, max-age=300");
+    res.json({ ok: true, redirects });
+  } catch (e) {
+    next(e);
+  }
+});
+
 router.get("/courses/:slug", async (req, res, next) => {
   try {
     // An old address of a program still finds it; the page then moves to `course.slug`.

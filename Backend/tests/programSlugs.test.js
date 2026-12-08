@@ -47,3 +47,23 @@ it("moves existing programs once, and old addresses still open them", async () =
   expect((await prisma.course.findUnique({ where: { id: a.id } })).slug).toBe(`data-science-${tag}-3-months`);
   expect(await prisma.setting.findUnique({ where: { key: FLAG } })).not.toBeNull();
 });
+
+it("lists every old address with where it lives now, for the website's 301 redirects", async () => {
+  const tag = `r${Date.now()}`;
+  const live = await prisma.course.create({ data: { type: "internship", title: `Live ${tag}`, desc: "", slug: `live-${tag}-3-months`, durationDays: 90 } });
+  const retired = await prisma.course.create({ data: { type: "internship", title: `Old ${tag}`, desc: "", slug: `old-${tag}-1-month`, durationDays: 30 } });
+  await prisma.courseSlugRedirect.createMany({ data: [
+    { oldSlug: `live-${tag}`, courseId: live.id },
+    { oldSlug: `old-${tag}`, courseId: retired.id },
+  ] });
+
+  const res = await request(app).get("/api/courses/slug-redirects");
+  expect(res.status).toBe(200);
+  expect(res.body.redirects).toEqual(expect.arrayContaining([
+    { from: `/programs/live-${tag}`, to: `/programs/live-${tag}-3-months` },
+    // A program no longer on sale sends its old address to the list page.
+    { from: `/programs/old-${tag}`, to: "/training-internship" },
+  ]));
+  // Not mistaken for a program called "slug-redirects".
+  expect(res.body.course).toBeUndefined();
+});
