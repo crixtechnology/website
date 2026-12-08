@@ -8,6 +8,7 @@ import { Home, TrainingInternship, CourseDetail, Services, About, Contact, Priva
 import { useCopyProtection } from "./hooks/useCopyProtection.js";
 import { initAnalytics, trackPageview } from "./utils/analytics.js";
 import { registerPrefetch } from "./utils/prefetch.js";
+import { rememberReferralFromUrl } from "./services/api.js";
 
 // Called at module load (not inside a useEffect) deliberately: React fires
 // child effects before parent effects, so ScrollToTop's own effect (which
@@ -182,6 +183,8 @@ export default function App() {
   const location = useLocation();
   // No copying the site's text (hooks/useCopyProtection.js).
   useCopyProtection(true);
+  // A shared Refer & Earn link (?ref=CODE): kept so the buy popup fills it in.
+  useEffect(() => { rememberReferralFromUrl(location.search); }, [location.search]);
   return (
     <>
       <ScrollToTop />

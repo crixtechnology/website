@@ -816,7 +816,57 @@ async function sendApplicationStatusEmail({ to, name, roleTitle, status, intervi
   return deliver({ to, subject: copy.subject, text, html });
 }
 
+// ====================== Refer & Earn payouts ======================
+// The ping to the owner when a student asks for their referral earnings: it has
+// to be paid to their UPI ID within 48 hours. Details stay in the admin panel.
+async function sendReferralPayoutRequestedEmail({ amount }) {
+  const link = adminLink("/admin/referral-payouts");
+  return notifyOwner({
+    path: "/referral-payout",
+    subject: `Referral payout requested — ${fmtRupees(amount)}`,
+    title: "A student asked for their referral earnings",
+    summaryHtml: `A student asked for <strong>${fmtRupees(amount)}</strong> of referral earnings to be sent to their UPI ID. Please pay it within 48 hours and mark it paid.`,
+    summaryText: `A student asked for ${fmtRupees(amount)} of referral earnings to be sent to their UPI ID. Please pay it within 48 hours and mark it paid.`,
+    link,
+    linkLabel: "Open referral payouts",
+  });
+}
+
+// Tells the student their withdrawal was sent. Best-effort: it's on their dashboard too.
+async function sendReferralPayoutPaidEmail({ to, name, amount, upiId, reference }) {
+  if (!to) return { sent: false, reason: "No email" };
+  const link = `${siteOrigin()}/dashboard?tab=refer`;
+  const html = layout({
+    preheader: `${fmtRupees(amount)} of referral earnings was sent to ${upiId}.`,
+    title: "Your referral earnings are on the way",
+    content:
+      paragraph(`Hi ${escapeHtml(name || "there")}, we've sent your referral earnings to your UPI ID.`) +
+      detailsBox([
+        ["UPI ID", escapeHtml(upiId || "")],
+        ["UPI reference", escapeHtml(reference || "")],
+        ["Amount", fmtRupees(amount), true],
+      ]) +
+      button("See Refer & Earn", link) +
+      paragraph("If it hasn't reached your account within a day, reply to this email with the UPI reference above.", `font-size:13px;color:${BRAND.muted}`),
+  });
+  const text =
+    `Hi ${name || "there"},
+
+We've sent your referral earnings to your UPI ID.
+
+` +
+    `UPI ID: ${upiId}
+UPI reference: ${reference}
+Amount: ${fmtRupees(amount)}
+
+` +
+    `If it hasn't reached your account within a day, reply with the UPI reference above. Refer & Earn: ${link}` + TEXT_SIGNOFF;
+  return deliver({ to, subject: `${fmtRupees(amount)} referral earnings sent`, text, html });
+}
+
 module.exports = {
+  sendReferralPayoutRequestedEmail,
+  sendReferralPayoutPaidEmail,
   sendAccountDeletedEmail,
   sendContactEmail,
   sendApplicationEmail,

@@ -15,6 +15,7 @@ const AdminApplications = lazy(() => import("./pages/admin/AdminApplications.jsx
 const AdminServices = lazy(() => import("./pages/admin/AdminServices.jsx"));
 const AdminPaymentRequests = lazy(() => import("./pages/admin/AdminPaymentRequests.jsx"));
 const AdminWallet = lazy(() => import("./pages/admin/AdminWallet.jsx"));
+const AdminReferralPayouts = lazy(() => import("./pages/admin/AdminReferralPayouts.jsx"));
 const AdminBotQuestions = lazy(() => import("./pages/admin/AdminBotQuestions.jsx"));
 const AdminJobOpenings = lazy(() => import("./pages/admin/AdminJobOpenings.jsx"));
 const AdminTestQuestions = lazy(() => import("./pages/admin/AdminTestQuestions.jsx"));
@@ -33,6 +34,7 @@ const ROUTES = [
   ["/admin/services", AdminServices],
   ["/admin/payment-requests", AdminPaymentRequests],
   ["/admin/wallet", AdminWallet],
+  ["/admin/referral-payouts", AdminReferralPayouts],
   ["/admin/bot-questions", AdminBotQuestions],
   ["/admin/job-openings", AdminJobOpenings],
   ["/admin/test-questions", AdminTestQuestions],

@@ -1,7 +1,7 @@
 import { useContext, useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { UserContext } from "../../context/UserContext.jsx";
-import { adminGetCourses, adminGetEnrollments, adminGetUsers, adminGetContacts, adminGetApplications, adminGetBotQuestions, adminGetJobApplications } from "../../services/api.js";
+import { adminGetCourses, adminGetEnrollments, adminGetUsers, adminGetContacts, adminGetApplications, adminGetBotQuestions, adminGetJobApplications, adminGetReferralPayouts } from "../../services/api.js";
 import { usePageMeta } from "../../hooks/usePageMeta.js";
 import { offeredTiers } from "../../utils/tiers.js";
 
@@ -15,6 +15,7 @@ const TILE_ICONS = {
   Services: <path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z M12 2v3 M12 19v3 M4.9 4.9 7 7 M17 17l2.1 2.1 M2 12h3 M19 12h3 M4.9 19.1 7 17 M17 7l2.1-2.1" />,
   "Payment requests": <path d="M3 6h18v12H3z M3 10h18 M15 14.5h3 M7 14.5h2" />,
   Messages: <path d="M4 5h16v11H8l-4 4z" />,
+  "Referral payouts": <path d="M12 3v18 M16.5 7.5c0-1.7-2-3-4.5-3s-4.5 1.3-4.5 3 2 2.6 4.5 3 4.5 1.3 4.5 3-2 3-4.5 3-4.5-1.3-4.5-3" />,
   "Help agent questions": <path d="M4 5h16v11H9l-5 4z M10 9.5a2 2 0 1 1 2.5 1.9c-.4.2-.5.5-.5.9 M12 13.6h.01" />,
   Applications: <path d="M7 3h7l4 4v14H7z M14 3v4h4 M9.5 13h5 M9.5 16.5h5" />,
   "Job openings": <path d="M3 8h18v12H3z M8 8V6a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2 M12 12v4 M10 14h4" />,
@@ -33,14 +34,17 @@ export default function AdminDashboard() {
     students: 0, enrollments: 0, users: 0, newMessages: 0, newApplications: 0,
     botQuestions: 0,
     jobApplicants: 0, jobToReview: 0, jobSelected: 0,
+    payoutsWaiting: 0, payoutsOverdue: 0,
   });
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     (async () => {
-      const [entriesRes, enrollRes, usersRes, contactsRes, applicationsRes, botRes, jobsRes] = await Promise.all([
+      const [entriesRes, enrollRes, usersRes, contactsRes, applicationsRes, botRes, jobsRes, payoutsRes] = await Promise.all([
         adminGetCourses(), adminGetEnrollments(), adminGetUsers(), adminGetContacts(), adminGetApplications(), adminGetBotQuestions(), adminGetJobApplications(),
+        adminGetReferralPayouts("requested"),
       ]);
+      const payoutSummary = payoutsRes && payoutsRes.ok && payoutsRes.summary ? payoutsRes.summary : null;
       const jobs = jobsRes && jobsRes.ok ? jobsRes : null;
       const entries = entriesRes.ok ? entriesRes.courses || [] : [];
       const courses = []; // courses were dropped; the API lists training tracks only
@@ -74,6 +78,8 @@ export default function AdminDashboard() {
         // Tests that are in and still need a shortlist / not-shortlist decision.
         jobToReview: jobs ? (jobs.applications || []).filter((a) => a.status === "submitted").length : 0,
         jobSelected: jobs ? jobs.summary.selected : 0,
+        payoutsWaiting: payoutSummary ? payoutSummary.requested : 0,
+        payoutsOverdue: payoutSummary ? payoutSummary.overdue : 0,
       });
       setLoading(false);
     })();
@@ -94,6 +100,12 @@ export default function AdminDashboard() {
     { label: "Services", value: "Manage", sub: "public /services page", to: "/admin/services" },
     { label: "Payment requests", value: "Manage", sub: "for students who didn't pay online on the program card", to: "/admin/payment-requests" },
     { label: "Wallet credit", value: "Manage", sub: "add credit to a student's wallet", to: "/admin/wallet" },
+    {
+      label: "Referral payouts",
+      value: stats.payoutsWaiting,
+      sub: stats.payoutsOverdue ? `UPI withdrawals to pay · ${stats.payoutsOverdue} past 48 hours` : "UPI withdrawals to pay within 48 hours",
+      to: "/admin/referral-payouts",
+    },
     { label: "Messages", value: stats.newMessages, sub: "unread contact-form messages", to: "/admin/messages" },
     { label: "Help agent questions", value: stats.botQuestions, sub: "questions the help agent couldn't answer", to: "/admin/bot-questions" },
     { label: "Applications", value: stats.newApplications, sub: "not-yet-contacted Apply/Request submissions", to: "/admin/applications" },

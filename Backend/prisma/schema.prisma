@@ -30,9 +30,11 @@ model User {
   role                     Role      @default(student)
   activeSessionId          String?
   activeSessionLastSeenAt  DateTime?
-  // Shown to the student in "Refer & earn"; friends enter it at signup/checkout.
-  // Created lazily (utils/referrals.js ensureReferralCode) and stored without
-  // punctuation, e.g. CRIXK7P3QZ.
+  // The student's own referral code, shown in My Dashboard → Refer & Earn once
+  // they have bought a program; friends enter it at checkout. Created lazily
+  // (utils/referralEarnings.js ensureReferralCode), stored upper case without
+  // punctuation, e.g. CRIXK7P3QZ. (Accounts from the old, retired referral
+  // programme may already hold one; it only works again once they've bought.)
   referralCode             String?   @unique
   // The auto-generated starter password given to an account that signed up /
   // signed in with Google (so it also has a working email+password login),
@@ -89,6 +91,8 @@ model User {
   paymentRequests PaymentRequest[]
   jobApplications JobApplication[]
   notifications   Notification[]
+  referralEarnings ReferralEarning[]
+  referralPayouts  ReferralPayout[]
 
   @@map("users")
 }
@@ -385,6 +389,12 @@ model Payment {
   // buyer had earned. `amount` is already net of both.
   referralDiscount              Int           @default(0)
   creditApplied                 Int           @default(0)
+  // The student whose referral code the buyer entered at checkout, and the code
+  // as entered (normalised). Checked when the order is made; the referrer is paid
+  // a share when the payment lands (utils/referralEarnings.js). Plain columns,
+  // no relation: a payment record outlives a deleted account.
+  referrerId                    String?
+  referrerCode                  String        @default("")
   // The admin-created offer code (see Coupon) this order used, and the paise it
   // took off. `couponCode` is a snapshot, so the history survives the code being
   // edited or deleted. `amount` is already net of it.
@@ -598,6 +608,75 @@ model CreditEntry {
   @@unique([referralId, kind])
   @@index([userId])
   @@map("credit_entries")
+}
+
+// Referral earnings (utils/referralEarnings.js): a student who has bought a
+// program shares their code; when a friend pays for a program with it, the
+// referrer earns a share of what the friend paid. Unlike wallet credit this is
+// real money: it can be withdrawn to a UPI ID (ReferralPayout below).
+//
+// One row per qualifying payment (paymentId is unique, so /verify and the
+// webhook both firing record it once). It is held until availableAt (10 days
+// after the payment), so a purchase that is refunded in that time can be
+// cancelled by an admin before it is ever paid out.
+model ReferralEarning {
+  id             String    @id @default(cuid())
+  referrerId     String
+  referrer       User      @relation(fields: [referrerId], references: [id], onDelete: Cascade)
+  // The friend who bought. Plain column: kept (as history) if they delete their account.
+  buyerId        String?
+  buyerName      String    @default("")
+  paymentId      String    @unique
+  itemTitle      String    @default("")
+  // Paise the friend paid, the percentage earned on it, and the paise earned.
+  purchaseAmount Int
+  percent        Int
+  amount         Int
+  // Can be withdrawn from this moment on.
+  availableAt    DateTime
+  // Set when an admin cancels it (e.g. the purchase was refunded) while still held.
+  cancelledAt    DateTime?
+  cancelReason   String    @default("")
+  createdAt      DateTime  @default(now())
+
+  @@index([referrerId])
+  @@map("referral_earnings")
+}
+
+enum ReferralPayoutStatus {
+  requested
+  paid
+  rejected
+}
+
+// A student asking for their available referral earnings to be sent to their
+// UPI ID. Crix pays it by hand within 48 hours (dueBy) and marks it paid in
+// Admin → Referral payouts with the UPI reference. A rejected request gives the
+// amount back to the student's available balance.
+model ReferralPayout {
+  id         String               @id @default(cuid())
+  // Null once the student deletes their account: a paid withdrawal is kept, like
+  // a payment record, for tax and accounting (utils/accountDeletion.js).
+  userId     String?
+  user       User?                @relation(fields: [userId], references: [id], onDelete: SetNull)
+  // Paise.
+  amount     Int
+  upiId      String               @db.VarChar(100)
+  // The name on the UPI account, as the student typed it, so the admin can check it.
+  upiName    String               @default("") @db.VarChar(100)
+  status     ReferralPayoutStatus @default(requested)
+  dueBy      DateTime
+  paidAt     DateTime?
+  // The UPI transaction reference (UTR) the admin enters when marking it paid.
+  reference  String               @default("") @db.VarChar(100)
+  adminNote  String               @default("") @db.VarChar(200)
+  handledBy  String?
+  createdAt  DateTime             @default(now())
+  updatedAt  DateTime             @updatedAt
+
+  @@index([userId, status])
+  @@index([status, dueBy])
+  @@map("referral_payouts")
 }
 
 // Small key/value store for admin-editable settings (currently the referral rules).

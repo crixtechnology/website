@@ -8,7 +8,8 @@ const { purgeUserSnapshots, purgeUserCvs } = require("./proctorRetention");
 //
 // What goes (Digital Personal Data Protection Act 2023, s.12 — erasure):
 //   - the account itself: name, email, phone, password, Google link, sessions
-//   - enrolments and course access, wallet credit, old referral records
+//   - enrolments and course access, wallet credit, old referral records,
+//     the referral code and referral earnings not yet paid out
 //   - careers applications, aptitude tests, answers, violations, and the
 //     webcam photos in storage (deleted first: if storage can't be reached,
 //     nothing is deleted, so no photo is ever left behind without its record)
@@ -17,9 +18,12 @@ const { purgeUserSnapshots, purgeUserCvs } = require("./proctorRetention");
 // What stays, with no link back to the account:
 //   - payments and their receipts (buyer name, email and phone as printed on
 //     the receipt) — Indian tax and accounting law requires them to be kept
+//   - referral withdrawals already paid to a UPI ID (the money paid out)
 //   - the course/internship application a payment was made for, with the
 //     applicant's details blanked out (the receipt already has what the law needs)
 // A row in account_deletions records that the request was carried out.
+
+const { referralTotals } = require("./referralEarnings");
 
 const RETAINED_PAYMENTS_NOTE = "payment records and receipts, kept as Indian tax and accounting law requires";
 
@@ -31,13 +35,19 @@ const emailHash = (email) => crypto.createHash("sha256").update(String(email || 
 // before they confirm.
 async function deletionSummary(userId) {
   const now = new Date();
-  const [activeCourses, credit, applications, payments] = await Promise.all([
+  const [activeCourses, credit, applications, payments, referral, withdrawing] = await Promise.all([
     prisma.enrollment.count({ where: { userId, status: "active", OR: [{ endDate: null }, { endDate: { gt: now } }] } }),
     prisma.creditEntry.aggregate({ where: { userId }, _sum: { amount: true } }),
     prisma.jobApplication.count({ where: { userId } }),
     prisma.payment.count({ where: { userId, status: "paid" } }),
+    referralTotals(userId),
+    prisma.referralPayout.count({ where: { userId, status: "requested" } }),
   ]);
   return {
+    // Referral earnings not yet paid out (on hold or ready to withdraw), in rupees.
+    referralEarnings: Math.round(referral.held + referral.available) / 100,
+    // A withdrawal still being paid: the account can't be deleted until it is.
+    referralWithdrawalPending: withdrawing > 0,
     activeCourses,
     walletCredits: Math.max(0, Math.round((credit._sum.amount || 0) / 100)),
     jobApplications: applications,
@@ -47,6 +57,16 @@ async function deletionSummary(userId) {
 
 // Returns { ok: true, paymentsKept } or { ok: false, status, error }.
 async function deleteAccount(target, { requestedBy, adminId = null }) {
+  // Money on its way to the student's UPI ID: pay it (or reject it) first, so
+  // nobody is left owed money by an account that no longer exists.
+  if (await prisma.referralPayout.count({ where: { userId: target.id, status: "requested" } })) {
+    return {
+      ok: false,
+      status: 409,
+      error: "A referral withdrawal is still being paid to this account's UPI ID. The account can be deleted once it has been paid (within 48 hours).",
+    };
+  }
+
   // The files first: if storage is unreachable, stop before anything else goes.
   const photos = await purgeUserSnapshots(target.id);
   const cvs = photos.failed ? { failed: 0 } : await purgeUserCvs(target.id);
@@ -69,6 +89,8 @@ async function deleteAccount(target, { requestedBy, adminId = null }) {
     prisma.enrollment.deleteMany({ where: { userId: target.id } }),
     prisma.creditEntry.deleteMany({ where: { userId: target.id } }),
     prisma.referral.deleteMany({ where: { OR: [{ referrerId: target.id }, { refereeId: target.id }] } }),
+    // Unpaid referral earnings go; paid withdrawals stay, unlinked (onDelete: SetNull).
+    prisma.referralEarning.deleteMany({ where: { referrerId: target.id } }),
     prisma.accountDeletion.create({
       data: {
         formerUserId: target.id,

@@ -83,6 +83,8 @@ async function clearTestDb() {
   await prisma.notification.deleteMany();
   await prisma.testAttempt.deleteMany();
   await prisma.testQuestion.deleteMany();
+  await prisma.referralEarning.deleteMany();
+  await prisma.referralPayout.deleteMany();
   await prisma.creditEntry.deleteMany();
   await prisma.referral.deleteMany();
   await prisma.setting.deleteMany();

@@ -5,6 +5,7 @@ import { getMyEnrollments, getMyReceipts, getReceipt } from "../../services/api.
 import { UpgradeModal } from "../../components/ui.jsx";
 import PaymentRequests from "../../components/PaymentRequests.jsx";
 import WalletCard from "../../components/WalletCard.jsx";
+import ReferEarnCard from "../../components/ReferEarnCard.jsx";
 import { ApplyTab, ApplicationsTab, NotificationsTab, useNotifications } from "../../components/CareersDashboard.jsx";
 import SectionTabs, { SectionPanel } from "../../components/SectionTabs.jsx";
 import { takeRememberedRole } from "../../data/careers.js";
@@ -21,6 +22,7 @@ const TABS = [
   ["courses", "My Programs"],
   ["applications", "My Applications"],
   ["wallet", "My Wallet"],
+  ["refer", "Refer & Earn"],
   ["notifications", "Notifications"],
 ];
 // Inside My Applications: the list, or applying for a role (?tab=apply).
@@ -146,6 +148,7 @@ export default function MyCourses() {
         )}
         {!isAdmin && view === "applications" && <ApplicationsTab onGoToApply={() => goToTab("apply")} />}
         {!isAdmin && tab === "wallet" && <WalletCard />}
+        {!isAdmin && tab === "refer" && <ReferEarnCard />}
         {!isAdmin && tab === "notifications" && <NotificationsTab items={notices.items} onSeen={notices.markRead} onClear={notices.clear} />}
 
         {(isAdmin || tab === "courses") && (<>

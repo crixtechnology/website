@@ -128,7 +128,7 @@ describe("BuyModal with a wallet", () => {
 
     await agree();
     await submit();
-    expect(api.payWithWallet).toHaveBeenCalledWith("app1", "react-basics", "basic");
+    expect(api.payWithWallet).toHaveBeenCalledWith("app1", "react-basics", "basic", null); // no referral code applied
     expect(api.createRazorpayOrder).not.toHaveBeenCalled();
     expect(q(".modal-box .alert-inline").textContent).toContain("Paid from your wallet");
   });
