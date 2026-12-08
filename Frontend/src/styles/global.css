@@ -747,6 +747,23 @@ a.wa-pill:focus-visible{outline:2px solid #1EBE5D;outline-offset:2px}
 .wallet-browse{margin-top:22px;width:100%;text-align:center}
 /* Checkout: itemised total, between the plan picker and the pay button. */
 .checkout-extras{margin:0 0 14px}
+/* Refer & Earn: the checkout code box and the dashboard card */
+.ref-open{display:block;margin:0 0 6px;font-size:.85rem}
+.ref-field{margin:0 0 6px}
+.ref-field label{display:block;font-family:'JetBrains Mono',monospace;font-size:.72rem;letter-spacing:.14em;text-transform:uppercase;color:var(--cyan);margin-bottom:6px}
+.ref-field-row{display:flex;gap:8px}
+.ref-field-row input{flex:1 1 auto;min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:11px 14px;color:var(--text);font-family:'JetBrains Mono',monospace;font-size:.9rem;letter-spacing:.08em}
+.ref-field-row input:focus{outline:none;border-color:var(--cyan);box-shadow:0 0 0 3px rgba(20,201,201,.22)}
+.ref-field-row input[aria-invalid="true"]{border-color:rgba(var(--danger-rgb),.75)}
+.ref-field-row .btn{flex:none;padding:10px 16px}
+.ref-field-hint{margin:6px 0 0;font-size:.78rem;color:var(--muted)}
+.ref-applied{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 6px;padding:10px 12px;border:1px solid rgba(var(--teal-rgb),.35);border-radius:12px;background:rgba(var(--teal-rgb),.07);font-size:.84rem}
+.ref-applied .link-btn{font-size:.82rem}
+.refer-title{margin:12px 0 10px;font-size:1.2rem}
+.refer-code-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.refer-code{font-family:'JetBrains Mono',monospace;font-size:clamp(1.2rem,4.5vw,1.6rem);letter-spacing:.14em;color:var(--teal);padding:8px 14px;border:1px dashed rgba(var(--teal-rgb),.5);border-radius:12px;user-select:all}
+.refer-link{margin:10px 0 0;overflow-wrap:anywhere;font-size:.8rem}
+.refer-payout{margin-top:12px}
 .order-summary{margin:10px 0 0;padding:12px 14px;border:1px solid var(--line);border-radius:12px;font-size:.86rem}
 .order-summary>div{display:flex;justify-content:space-between;gap:12px;padding:4px 0}
 .order-summary dt{color:var(--muted)}

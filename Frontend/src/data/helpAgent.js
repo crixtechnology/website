@@ -78,7 +78,7 @@ const WORDS = {
   services: ["it service", "it services", "website", "web site", "app ", "application", "ecommerce", "e commerce", "online store", "shop", "seo", "marketing", "chatbot", "software", "crm", "erp", "redesign", "business", "client", "project", "quote", "develop", "build my", "make my"],
   payments: ["payment", "pay ", "paid", "refund", "money", "deducted", "debited", "upi", "card", "razorpay", "receipt", "invoice", "gst", "transaction", "failed"],
   account: ["account", "login", "log in", "signin", "sign in", "password", "otp", "profile", "logout", "logged out", "email change", "delete my"],
-  wallet: ["wallet", "credit", "bonus"],
+  wallet: ["wallet", "credit", "bonus", "refer", "referral", "referal", "invite", "earn", "withdraw", "commission"],
   price: ["price", "fee", "fees", "cost", "how much", "charges", "charge", "kitna", "rupees", "₹", "free"],
   apply: ["apply", "how do i join", "how to join", "register", "enrol", "enroll", "buy", "purchase", "sign up", "signup"],
   want: ["want", "looking for", "interested", "suggest", "recommend", "need", "help with", "show me", "which", "chahiye"],

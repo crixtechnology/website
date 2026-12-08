@@ -652,6 +652,12 @@ export const adminGetCareerSettings = () => adminCall("/admin/careers/settings",
 export const adminUpdateCareerSettings = (settings) => adminCall("/admin/careers/settings", jsonBody("PUT", settings), "Could not save the careers settings");
 // Saves, reads back and deletes a test file where CVs and webcam photos are kept.
 export const adminCheckStorage = () => adminCall("/admin/careers/storage-check", {}, "Could not run the storage check");
+// Refer & Earn: UPI withdrawal requests and the earnings behind them.
+export const adminGetReferralPayouts = (status) => adminCall(`/admin/referral-payouts${qs({ status })}`, {}, "Could not load the payout requests");
+// body: { action: "paid", reference } or { action: "rejected", note }
+export const adminSettleReferralPayout = (id, body) => adminCall(`/admin/referral-payouts/${id}`, jsonBody("POST", body), "Could not save");
+export const adminGetReferralEarnings = () => adminCall("/admin/referral-earnings", {}, "Could not load the referral earnings");
+export const adminCancelReferralEarning = (id, reason) => adminCall(`/admin/referral-earnings/${id}/cancel`, jsonBody("POST", { reason }), "Could not cancel it");
 export const adminGetWallets = (q) => adminCall(`/admin/wallets${qs({ q })}`, {}, "Could not load the wallet balances");
 
 // A file from the API (the Excel export, a webcam snapshot): these need the

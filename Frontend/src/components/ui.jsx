@@ -6,6 +6,7 @@ import { site, marquee, programDeliverables } from "../data/content.js";
 import {
   submitApplication, createRazorpayOrder, verifyPayment, submitContact, getUpgradeOptions, createUpgradeOrder,
   getPriceQuote, payWithWallet, releaseRazorpayOrder, forgotPassword, resetPassword, hasAccountOnThisDevice,
+  checkReferralCode, rememberedReferralCode,
 } from "../services/api.js";
 import { UserContext, isProfileComplete, profileMissing } from "../context/UserContext.jsx";
 import { IDLE_TIMEOUT_MINUTES } from "../hooks/useIdleLogout.js";
@@ -932,6 +933,71 @@ export function TermsCheckbox({ checked, onChange, disabled = false, what = "thi
   );
 }
 
+// The checkout's "Have a referral code?" box. The code is checked with the server
+// when applied (it must belong to a student who has bought a program, and not be
+// the buyer's own); `applied` is { code, referrerName } or null. A code from a
+// shared ?ref= link is filled in and checked on its own.
+export function ReferralCodeField({ applied, onApply, disabled = false }) {
+  const [open, setOpen] = useState(false);
+  const [code, setCode] = useState("");
+  const [checking, setChecking] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    const remembered = rememberedReferralCode();
+    if (!remembered) return undefined;
+    let alive = true;
+    setOpen(true);
+    setCode(remembered);
+    checkReferralCode(remembered).then((res) => {
+      if (!alive) return;
+      if (res.ok) onApply({ code: res.code, referrerName: res.referrerName });
+    });
+    return () => { alive = false; };
+  }, [onApply]);
+
+  const apply = async () => {
+    if (checking || !code.trim()) { setError(code.trim() ? "" : "Enter a referral code."); return; }
+    setChecking(true);
+    setError("");
+    const res = await checkReferralCode(code.trim());
+    setChecking(false);
+    if (res.ok) onApply({ code: res.code, referrerName: res.referrerName });
+    else setError(res.error || "That referral code isn't valid.");
+  };
+
+  if (applied) {
+    return (
+      <div className="ref-applied" role="status">
+        <span>Referral code <b>{applied.code}</b> from {applied.referrerName} applied ✓</span>
+        <button type="button" className="link-btn" disabled={disabled} onClick={() => { onApply(null); setCode(""); }}>Remove</button>
+      </div>
+    );
+  }
+  if (!open) {
+    return (
+      <button type="button" className="link-btn ref-open" disabled={disabled} onClick={() => setOpen(true)}>
+        Have a referral code?
+      </button>
+    );
+  }
+  return (
+    <div className="ref-field">
+      <label htmlFor="buy-ref-code">Referral code</label>
+      <div className="ref-field-row">
+        <input id="buy-ref-code" value={code} maxLength={32} autoComplete="off" spellCheck={false} disabled={disabled || checking}
+          placeholder="e.g. CRIXK7P3QZ" aria-invalid={!!error} aria-describedby="buy-ref-hint"
+          onChange={(e) => { setCode(e.target.value.toUpperCase()); setError(""); }}
+          onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); apply(); } }} />
+        <button type="button" className="btn btn-ghost" onClick={apply} disabled={disabled || checking}>{checking ? "Checking…" : "Apply"}</button>
+      </div>
+      {error
+        ? <p className="field-error" id="buy-ref-hint" role="alert">{error}</p>
+        : <p className="ref-field-hint" id="buy-ref-hint">The friend who shared it earns a reward when you pay. Your price stays the same.</p>}
+    </div>
+  );
+}
+
 // Loads Razorpay's Checkout script on first use; resolves false if it can't.
 // Shared by BuyModal and UpgradeModal.
 export const loadRazorpayScript = () =>
@@ -1097,6 +1163,8 @@ export function BuyModal({ item, user, initialTier, onClose }) {
   const [walletPays, setWalletPays] = useState(null);
   // The Terms & Conditions box; un-ticked again for every new item.
   const [agreed, setAgreed] = useState(false);
+  // A friend's referral code, once checked: { code, referrerName } or null.
+  const [referral, setReferral] = useState(null);
   useBodyScrollLock(!!item);
   useModalFocus(!!item);
 
@@ -1122,6 +1190,7 @@ export function BuyModal({ item, user, initialTier, onClose }) {
       setLoading(false);
       setTier(null);
       setAgreed(false);
+      setReferral(null);
     }
   }, [item, user]);
 
@@ -1188,7 +1257,7 @@ export function BuyModal({ item, user, initialTier, onClose }) {
 
     if (useWallet) {
       setInfo("Paying from your wallet...");
-      const paid = await payWithWallet(appRes.application._id, item.slug, plan.tier);
+      const paid = await payWithWallet(appRes.application._id, item.slug, plan.tier, referral && referral.code);
       if (stale()) return;
       setLoading(false);
       if (!paid.ok) { setError(paid.error || "Could not pay from your wallet right now."); return; }
@@ -1204,7 +1273,7 @@ export function BuyModal({ item, user, initialTier, onClose }) {
       return;
     }
 
-    const orderRes = await createRazorpayOrder(appRes.application._id, item.slug, plan.tier);
+    const orderRes = await createRazorpayOrder(appRes.application._id, item.slug, plan.tier, referral && referral.code);
     if (stale()) return;
     if (!orderRes.ok) {
       setLoading(false);
@@ -1329,6 +1398,7 @@ export function BuyModal({ item, user, initialTier, onClose }) {
                 ))}
               </fieldset>
               {plan && <CheckoutExtras key={item.slug} item={item} tier={plan.tier} onPayable={setPayable} onWalletCovers={setWalletPays} />}
+              <ReferralCodeField key={`ref-${item.slug}`} applied={referral} onApply={setReferral} disabled={loading} />
               <TermsCheckbox checked={agreed} onChange={(v) => { setAgreed(v); clearStatus(); }} disabled={loading}
                 what="this training program" />
               <button className="btn btn-solid" type="submit" disabled={loading || !agreed} style={{ width: "100%" }}>

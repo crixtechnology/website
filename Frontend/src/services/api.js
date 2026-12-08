@@ -254,12 +254,13 @@ export async function submitApplication(payload) {
 // Every call that starts a payment sends acceptTerms: true. They are only made
 // once the buyer has ticked the Terms & Conditions box (<TermsCheckbox> in
 // components/ui.jsx), and the server refuses to start a payment without it.
-export async function createRazorpayOrder(applicationId, courseSlug, tier) {
+// referralCode: a friend's code the buyer applied at checkout (checked again by the server).
+export async function createRazorpayOrder(applicationId, courseSlug, tier, referralCode) {
   if (!API) return { ok: false, error: "Backend not configured yet." };
   try {
     const res = await authFetch("/payments/create-order", {
       method: "POST",
-      body: JSON.stringify({ applicationId, courseSlug, tier, acceptTerms: true }),
+      body: JSON.stringify({ applicationId, courseSlug, tier, acceptTerms: true, ...(referralCode ? { referralCode } : {}) }),
     });
     if (res.status === 401) { adminLogout(); return { ok: false, error: "Your session expired. Please log in again to pay." }; }
     const data = await res.json();
@@ -601,11 +602,11 @@ export async function getMyWallet() {
 // Buys the course/internship with wallet credit alone — no Razorpay. Only
 // allowed when the price quote says walletCoversAll. On success the course is
 // already unlocked: { ok, courseSlug, enrolled }.
-export async function payWithWallet(applicationId, courseSlug, tier) {
+export async function payWithWallet(applicationId, courseSlug, tier, referralCode) {
   try {
     const res = await authFetch("/payments/pay-with-wallet", {
       method: "POST",
-      body: JSON.stringify({ applicationId, courseSlug, tier, acceptTerms: true }),
+      body: JSON.stringify({ applicationId, courseSlug, tier, acceptTerms: true, ...(referralCode ? { referralCode } : {}) }),
     });
     if (res.status === 401) { adminLogout(); return { ok: false, error: "Your session expired. Please log in again to pay." }; }
     const data = await res.json();
@@ -615,6 +616,41 @@ export async function payWithWallet(applicationId, courseSlug, tier) {
     return { ok: false, error: "Could not pay from your wallet right now." };
   }
 }
+
+// ---------- Refer & Earn ----------
+// A referral code that arrived in a shared link (?ref=CODE), kept for this tab so
+// the buy popup can fill it in. Not the old programme's "crix_ref" key.
+const CHECKOUT_REF_KEY = "crix_checkout_ref";
+export function rememberReferralFromUrl(search) {
+  try {
+    const code = new URLSearchParams(search || "").get("ref");
+    if (code && /^[A-Za-z0-9-]{4,32}$/.test(code)) window.sessionStorage.setItem(CHECKOUT_REF_KEY, code.toUpperCase());
+  } catch (e) { /* storage blocked: the code can still be typed */ }
+}
+export function rememberedReferralCode() {
+  try { return window.sessionStorage.getItem(CHECKOUT_REF_KEY) || ""; } catch (e) { return ""; }
+}
+
+async function jsonCall(path, options, fallbackError) {
+  try {
+    const res = await authFetch(path, options);
+    if (res.status === 401) adminLogout();
+    const data = await res.json();
+    if (!res.ok) return { ok: false, error: data.error || fallbackError };
+    return data;
+  } catch (e) {
+    return { ok: false, error: fallbackError };
+  }
+}
+
+// { eligible, code, percent, holdDays, payoutHours, totals, earnings, payouts, lastUpi } (rupees).
+export const getMyReferrals = () => jsonCall("/me/referrals", {}, "Could not load Refer & Earn");
+// { ok, code, referrerName } or { ok: false, error }.
+export const checkReferralCode = (code) =>
+  jsonCall("/referrals/check", { method: "POST", body: JSON.stringify({ code }) }, "Could not check the code right now.");
+// Withdraw everything available to a UPI ID. Answers { ok, payout, referrals }.
+export const requestReferralPayout = (upiId, upiName) =>
+  jsonCall("/me/referrals/payouts", { method: "POST", body: JSON.stringify({ upiId, upiName }) }, "Could not send your request right now.");
 
 // ---------- Services (public) ----------
 export async function getServices() {

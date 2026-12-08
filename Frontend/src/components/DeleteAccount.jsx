@@ -66,6 +66,7 @@ export default function DeleteAccount() {
     ? [
         summary.activeCourses > 0 && `access to your ${summary.activeCourses} active training program${summary.activeCourses === 1 ? "" : "s"} or internship${summary.activeCourses === 1 ? "" : "s"}`,
         summary.walletCredits > 0 && `${summary.walletCredits} wallet credits`,
+        summary.referralEarnings > 0 && `₹${summary.referralEarnings.toLocaleString("en-IN")} of referral earnings not yet paid to you`,
         summary.jobApplications > 0 && `${summary.jobApplications} careers application${summary.jobApplications === 1 ? "" : "s"} and any test results`,
       ].filter(Boolean)
     : [];

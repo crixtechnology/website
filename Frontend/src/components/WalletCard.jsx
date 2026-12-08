@@ -43,7 +43,7 @@ export default function WalletCard() {
       <ul className="check-list wallet-rules">
         <li>1 credit = ₹1, usable only for purchases on crixtechnology.com.</li>
         {wallet.usagePercent < 100 && <li>Credit can pay for up to {wallet.usagePercent}% of a purchase.</li>}
-        <li>Credit can't be withdrawn as cash or transferred to anyone else.</li>
+        <li>Credit can't be withdrawn as cash or transferred to anyone else. (Referral earnings are separate — see <Link to="/dashboard?tab=refer">Refer &amp; Earn</Link>.)</li>
       </ul>
       {wallet.reserved > 0 && (
         <p className="wallet-note" role="status">

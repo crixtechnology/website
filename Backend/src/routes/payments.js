@@ -18,6 +18,7 @@ const { sendReceiptEmail } = require("../utils/mailer");
 const { publicWriteLimiter } = require("../utils/rateLimit");
 const { rejectWithoutTerms } = require("../utils/terms");
 const { rejectIfProfileIncomplete } = require("../utils/accounts");
+const { referralForOrder, recordReferralEarning } = require("../utils/referralEarnings");
 
 const router = express.Router();
 
@@ -113,6 +114,15 @@ async function grantAccessForPayment(payment, razorpayPaymentId) {
     if (!payment.fromTier) await redeemCreditForPurchase(payment, application);
 
     await attachReceipt(payment, application);
+
+    // The friend who shared their referral code earns their share. Best-effort:
+    // a hiccup here must never fail the buyer's confirmation (it can be retried
+    // by the webhook, and the earning is recorded once whichever call lands).
+    try {
+      await recordReferralEarning(payment, application);
+    } catch (refErr) {
+      console.error("[payments] referral earning failed:", refErr.message);
+    }
   }
   return application;
 }
@@ -349,9 +359,14 @@ async function prepareOrder(req) {
   if (found.error) return { error: found.error };
   const { course, plan } = found;
 
+  // A referral code entered at checkout is checked again here; a bad one stops
+  // the order rather than being quietly dropped.
+  const referral = await referralForOrder((req.body || {}).referralCode, application.userId);
+  if (referral.error) return { error: { status: 400, message: referral.error } };
+
   // Lapsed credit is taken back before the balance is priced in.
   await expireCredits(application.userId);
-  return { application, course, plan };
+  return { application, course, plan, referral: referral.data };
 }
 
 // ---------- 1. create an order (called right after the applicant submits the form) ----------
@@ -369,7 +384,7 @@ router.post("/create-order", publicWriteLimiter, requireAuth, async (req, res, n
     // (utils/pricing.js) — worked out on the server, never taken from the client.
     const prepared = await prepareOrder(req);
     if (prepared.error) return res.status(prepared.error.status).json({ ok: false, error: prepared.error.message });
-    const { application, course, plan } = prepared;
+    const { application, course, plan, referral } = prepared;
 
     // A new checkout for this program replaces any earlier one the buyer left
     // unpaid (closed Checkout, closed the tab): that order's wallet credit is
@@ -395,6 +410,7 @@ router.post("/create-order", publicWriteLimiter, requireAuth, async (req, res, n
         applicationId: application.id,
         tier: plan.tier,
         creditApplied: pricing.creditApplied,
+        ...referral,
         // Snapshotted now, not re-read from the plan at grant time — see the
         // field's own doc comment in prisma/schema.prisma for why.
         orderSnapshotBasePrice: listPriceOf(plan).basePrice,
@@ -468,7 +484,7 @@ router.post("/pay-with-wallet", publicWriteLimiter, requireAuth, async (req, res
     if (await rejectIfProfileIncomplete(req, res)) return;
     const prepared = await prepareOrder(req);
     if (prepared.error) return res.status(prepared.error.status).json({ ok: false, error: prepared.error.message });
-    const { application, course, plan } = prepared;
+    const { application, course, plan, referral } = prepared;
     const userId = application.userId;
 
     const result = await prisma.$transaction(async (tx) => {
@@ -496,6 +512,7 @@ router.post("/pay-with-wallet", publicWriteLimiter, requireAuth, async (req, res
           applicationId: application.id,
           tier: plan.tier,
           creditApplied: pricing.totalDuePaise,
+          ...referral,
           orderSnapshotBasePrice: listPriceOf(plan).basePrice,
           orderSnapshotDiscountPercent: listPriceOf(plan).discountPercent,
         },
