@@ -15,7 +15,7 @@ import ErrorBoundary from "./ErrorBoundary.jsx";
 import { useTheme } from "../context/ThemeContext.jsx";
 import { trackEvent, analyticsAvailable, openCookieSettings } from "../utils/analytics.js";
 import { prefetchRoute } from "../utils/prefetch.js";
-import { isValidEmail, emailFormatError, emailError, nameError } from "../utils/validators.js";
+import { isValidEmail, emailFormatError, emailError, nameError, looksLikePhone } from "../utils/validators.js";
 import { phoneFieldError, compactPhone } from "../utils/phone.js";
 import PhoneInput from "./PhoneInput.jsx";
 import { FieldError, EmailFieldNote, emailFieldProblem } from "./FormFields.jsx";
@@ -2161,10 +2161,13 @@ export function AuthModal() {
   // Live errors under each field (see hooks/useTouched.js for when they show).
   // Logging in only needs a well-formed address; creating an account also
   // refuses disposable ones and checks the domain can take mail.
+  // The login box also takes a mobile number (routes/auth.js); creating an
+  // account and resetting a password still need the email.
   const errors = {
-    "auth-email": !form.email.trim() ? "Enter your email."
+    "auth-email": !form.email.trim() ? (mode === "login" ? "Enter your email or mobile number." : "Enter your email.")
       : creating ? emailError(form.email)
-      : isValidEmail(form.email) ? "" : "Enter a valid email address, like you@example.com.",
+      : mode === "login" && looksLikePhone(form.email) ? ""
+      : isValidEmail(form.email) ? "" : mode === "login" ? "Enter a valid email address or mobile number." : "Enter a valid email address, like you@example.com.",
   };
   if (mode === "login") {
     errors["auth-password"] = !form.password ? "Enter your password."
@@ -2232,7 +2235,7 @@ export function AuthModal() {
     fields.markSubmitted();
     setStatusKind("error"); // any status set from here down defaults to an error styling, unless overridden below
     if (mode === "forgot") { await (resetStep === 1 ? sendResetCode() : submitReset()); return; }
-    if (!form.email.trim() || !form.password.trim()) { setStatus("Enter your email and password."); return; }
+    if (!form.email.trim() || !form.password.trim()) { setStatus("Enter your email or mobile number, and your password."); return; }
     setLoading(true);
     setStatus("");
     const res = await login(form.email.trim(), form.password);
@@ -2430,8 +2433,8 @@ export function AuthModal() {
           )}
           {mode === "login" && (
             <>
-              <div className="field"><label htmlFor="auth-email">Email</label>
-                <input id="auth-email" type="email" value={form.email} onChange={set("email")} placeholder="you@example.com" autoComplete="username" disabled={loading}
+              <div className="field"><label htmlFor="auth-email">{creating ? "Email" : "Email or mobile number"}</label>
+                <input id="auth-email" type={creating ? "email" : "text"} value={form.email} onChange={set("email")} placeholder={creating ? "you@example.com" : "you@example.com or 98765 43210"} autoComplete="username" disabled={loading}
                   {...errProps("auth-email")} aria-invalid={!!emailProblem || undefined} />
                 <EmailFieldNote id="auth-email-err" localError={errors["auth-email"]} check={emailCheck} show={fields.show("auth-email")}
                   onUseSuggestion={(email) => { setForm((f) => ({ ...f, email })); setStatus(""); }} /></div>

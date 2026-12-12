@@ -16,6 +16,7 @@ const { getCareerSettings } = require("../utils/careerSettings");
 const { respondNoEarlierThan } = require("../utils/authTiming");
 const { publicUser, ensureDefaultPassword, secureOnGoogleLink, nameFromEmail, educationData } = require("../utils/accounts");
 const { grantSignupBonus, claimSignupBonus } = require("../utils/wallet");
+const { looksLikePhone, usersWithPhone } = require("../utils/phone");
 
 const router = express.Router();
 const googleClient = process.env.GOOGLE_CLIENT_ID ? new OAuth2Client(process.env.GOOGLE_CLIENT_ID) : null;
@@ -118,6 +119,7 @@ function welcome(user) {
 }
 
 // ---------- unified login — works for both students and admins ----------
+// `email` may also be a mobile number (see the phone branch below).
 // Also the only way a student account is made from the site's form: an email
 // with no account gets NEW_ACCOUNT back, and the form asks the person to
 // confirm (and tick the age box) before sending the same email and password
@@ -143,19 +145,38 @@ router.post("/login", authLimiter, async (req, res, next) => {
     // compare, so bcrypt.compare below still resolves it correctly. Rate
     // limiting (authLimiter above) is what actually bounds abuse here.
     const workStartedAt = Date.now();
-    const normalizedEmail = String(email).toLowerCase().trim();
-    const user = await prisma.user.findUnique({ where: { email: normalizedEmail } });
-    // No account, or one still waiting for its sign-up code: the sign-up flow.
-    if (!user || user.signupPending) {
-      return createFromLogin(req, res, { email: normalizedEmail, password, createAccount, ageConfirmed, code, pending: user, workStartedAt });
+    let user;
+    let match;
+    if (looksLikePhone(email)) {
+      // A mobile number instead of an email: log in to the account with that
+      // number whose password this is. Numbers aren't unique (a student
+      // imported by an admin has theirs to themselves, but older accounts may
+      // share one), so the password picks the account; a number never starts
+      // a new account — that needs an email.
+      const holders = (await usersWithPhone(email, { id: true, passwordHash: true })).filter((u) => u.passwordHash).slice(0, 5);
+      const matching = [];
+      for (const h of holders) if (await bcrypt.compare(password, h.passwordHash)) matching.push(h);
+      if (!holders.length) await bcrypt.compare(password, DUMMY_PASSWORD_HASH);
+      if (matching.length > 1) {
+        return respondNoEarlierThan(workStartedAt, () => res.status(409).json({ ok: false, code: "PHONE_SHARED", error: "More than one account uses this mobile number. Please log in with your email instead." }));
+      }
+      user = matching.length ? await prisma.user.findUnique({ where: { id: matching[0].id } }) : null;
+      match = !!user;
+    } else {
+      const normalizedEmail = String(email).toLowerCase().trim();
+      user = await prisma.user.findUnique({ where: { email: normalizedEmail } });
+      // No account, or one still waiting for its sign-up code: the sign-up flow.
+      if (!user || user.signupPending) {
+        return createFromLogin(req, res, { email: normalizedEmail, password, createAccount, ageConfirmed, code, pending: user, workStartedAt });
+      }
+      // Always runs, against DUMMY_PASSWORD_HASH when there's no real one to
+      // check (no such user, or a Google-only account) — see that constant's
+      // own comment. Every failure path below (no user, Google-only, wrong
+      // password) now takes the same time and returns the exact same message;
+      // the old distinct "This account uses Google Sign-In..." text was itself
+      // a second leak (confirmed both that the email existed AND its type).
+      match = await bcrypt.compare(password, (user && user.passwordHash) || DUMMY_PASSWORD_HASH);
     }
-    // Always runs, against DUMMY_PASSWORD_HASH when there's no real one to
-    // check (no such user, or a Google-only account) — see that constant's
-    // own comment. Every failure path below (no user, Google-only, wrong
-    // password) now takes the same time and returns the exact same message;
-    // the old distinct "This account uses Google Sign-In..." text was itself
-    // a second leak (confirmed both that the email existed AND its type).
-    const match = await bcrypt.compare(password, (user && user.passwordHash) || DUMMY_PASSWORD_HASH);
     if (!user || !user.passwordHash || !match) {
       return respondNoEarlierThan(workStartedAt, () => res.status(401).json({ ok: false, error: "Invalid credentials" }));
     }

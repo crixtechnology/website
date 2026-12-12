@@ -12,6 +12,7 @@ const { getCareerSettings, saveCareerSettings } = require("../utils/careerSettin
 const { addNotification, sendCareerEmail } = require("../utils/notifications");
 const { readSnapshot, checkStorage, PENDING_PREFIX } = require("../utils/proctorStorage");
 const { lapsedCredit } = require("../utils/wallet");
+const { readSpreadsheet } = require("../utils/spreadsheet");
 const {
   CATEGORIES, GENERAL_CATEGORIES, TECH_CATEGORIES, MAX_PER_CATEGORY, STATUS_LABELS, isCategory, normalizeCounts, shapeOpening, positionsOf, OPENING_COUNTS, finalizeExpiredAttempts, grantTestAccess,
 } = require("../utils/careers");
@@ -294,47 +295,6 @@ router.delete("/admin/test-questions/:id", requireAdmin, async (req, res, next) 
 });
 
 // ---------- bulk upload (Excel .xlsx or CSV) ----------
-// A small RFC 4180 reader: quoted fields, "" for a quote, commas and line
-// breaks inside quotes. Returns rows of strings.
-function parseCsv(text) {
-  const rows = [];
-  let row = [];
-  let field = "";
-  let quoted = false;
-  const src = text.replace(/^\uFEFF/, "");
-  for (let i = 0; i < src.length; i++) {
-    const ch = src[i];
-    if (quoted) {
-      if (ch === '"' && src[i + 1] === '"') { field += '"'; i++; }
-      else if (ch === '"') quoted = false;
-      else field += ch;
-    } else if (ch === '"') quoted = true;
-    else if (ch === ",") { row.push(field); field = ""; }
-    else if (ch === "\n" || ch === "\r") {
-      if (ch === "\r" && src[i + 1] === "\n") i++;
-      row.push(field); field = "";
-      rows.push(row); row = [];
-    } else field += ch;
-  }
-  if (field !== "" || row.length) { row.push(field); rows.push(row); }
-  return rows;
-}
-
-async function parseXlsx(buffer) {
-  const ExcelJS = require("exceljs"); // lazily: only this route and the export need it
-  const workbook = new ExcelJS.Workbook();
-  await workbook.xlsx.load(buffer);
-  const sheet = workbook.worksheets[0];
-  if (!sheet) return [];
-  const rows = [];
-  sheet.eachRow({ includeEmpty: false }, (row) => {
-    const cells = [];
-    for (let c = 1; c <= row.cellCount; c++) cells.push(String(row.getCell(c).text ?? "").trim());
-    rows.push(cells);
-  });
-  return rows;
-}
-
 // "Logical Reasoning", "logical", "Data Science", "datascience"... -> the category key.
 function categoryFromText(value) {
   const norm = String(value || "").toLowerCase().replace(/[^a-z]/g, "");
@@ -369,12 +329,10 @@ router.post(
 
       let rows;
       try {
-        // An .xlsx file is a zip archive, which starts with "PK".
-        rows = body[0] === 0x50 && body[1] === 0x4b ? await parseXlsx(body) : parseCsv(body.toString("utf8"));
+        rows = await readSpreadsheet(body);
       } catch (parseErr) {
         return res.status(400).json({ ok: false, error: "That file couldn't be read. Upload an Excel (.xlsx) or CSV file." });
       }
-      rows = rows.filter((r) => r.some((c) => String(c).trim()));
       if (rows.length < 2) return res.status(400).json({ ok: false, error: "The file needs a header row and at least one question." });
       if (rows.length - 1 > MAX_IMPORT_ROWS) return res.status(400).json({ ok: false, error: `Upload at most ${MAX_IMPORT_ROWS} questions at a time.` });
 
@@ -801,6 +759,33 @@ router.post("/admin/job-applications/:id/grant-test", requireAdmin, async (req, 
     }
     console.log(`[admin] ${req.admin.sub} gave test access on job application ${granted.id}`);
     const application = await prisma.jobApplication.findUnique({ where: { id: granted.id }, include: LIST_INCLUDE });
+    res.json({ ok: true, application: shapeApplicant(application) });
+  } catch (e) {
+    next(e);
+  }
+});
+
+// ---------- take test access back ----------
+// The reverse of the above, for a test not started yet (test_pending ->
+// awaiting_access): the test leaves the student's dashboard until access is
+// given again. Used for students given a domain test at import (routes/adminStudentImport.js) too.
+router.post("/admin/job-applications/:id/revoke-test", requireAdmin, async (req, res, next) => {
+  try {
+    // Locked like the test's start (routes/aptitudeTest.js), so a test can't
+    // begin in the same moment its access is taken back.
+    const outcome = await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM job_applications WHERE id = ${req.params.id} FOR UPDATE`;
+      const current = await tx.jobApplication.findUnique({ where: { id: req.params.id }, select: { status: true, attempt: { select: { id: true } } } });
+      if (!current) return { status: 404, error: "Application not found" };
+      if (current.status !== "test_pending" || current.attempt) {
+        return { status: 400, error: `Test access can only be taken back before the test is started — this one is "${STATUS_LABELS[current.status] || current.status}".` };
+      }
+      await tx.jobApplication.update({ where: { id: req.params.id }, data: { status: "awaiting_access", testAccessAt: null, testAccessBy: null } });
+      return null;
+    });
+    if (outcome) return res.status(outcome.status).json({ ok: false, error: outcome.error });
+    console.log(`[admin] ${req.admin.sub} took back test access on job application ${req.params.id}`);
+    const application = await prisma.jobApplication.findUnique({ where: { id: req.params.id }, include: LIST_INCLUDE });
     res.json({ ok: true, application: shapeApplicant(application) });
   } catch (e) {
     next(e);

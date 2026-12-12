@@ -1,0 +1,292 @@
+const request = require("supertest");
+const bcrypt = require("bcryptjs");
+const { setupTestDb, teardownTestDb } = require("./testDb");
+const { signToken } = require("../src/utils/jwt");
+
+// Admin → Import students (routes/adminStudentImport.js): an Excel/CSV sheet of
+// students becomes accounts that log in with the sheet's email and password,
+// each with the aptitude test of the role their domain is matched to — and only
+// that one. Plus taking test access back (routes/adminCareers.js revoke-test).
+jest.mock("../src/utils/rateLimit", () => ({ publicWriteLimiter: (req, res, next) => next() }));
+jest.mock("../src/utils/testRateLimit", () => ({ testApiLimiter: (req, res, next) => next() }));
+jest.mock("../src/utils/disposableEmail", () => ({
+  isDisposableEmail: (email) => /@mailinator\.com$/i.test(String(email)),
+  refreshLiveList: async () => {},
+}));
+jest.mock("../src/utils/mailer", () => ({
+  sendTestAccessEmail: jest.fn(async () => ({})),
+  sendWelcomeEmail: jest.fn(async () => ({})),
+  sendOtpEmail: jest.fn(async () => ({ sent: true })),
+}));
+const mailer = require("../src/utils/mailer");
+
+let app, prisma, adminToken, studentToken, mern, dataScience;
+// Required lazily: the route loads ../src/db, which must wait for setupTestDb().
+const helpers = () => require("../src/routes/adminStudentImport")._test;
+
+const asAdmin = (req) => req.set("Authorization", `Bearer ${adminToken}`);
+const csv = (lines) => Buffer.from(lines.join("\r\n"));
+const upload = (file, options = {}, token = adminToken) =>
+  request(app)
+    .post(`/api/admin/students/import?options=${encodeURIComponent(JSON.stringify(options))}`)
+    .set("Authorization", `Bearer ${token}`)
+    .set("Content-Type", "application/octet-stream")
+    .send(file);
+
+const HEADER = "Name,Email ID,Mobile No.,Password,Internship Domain,College,Semester,Passing Year";
+
+async function role(title, techCategory, status = "closed") {
+  const res = await asAdmin(request(app).post("/api/admin/job-openings")).send({
+    title, summary: "Domain aptitude test", techCategory, status,
+    durationMinutes: 30, questionCounts: { quantitative: 1, logical: 1, verbal: 1, technical: 2 }, marksPerQuestion: 1, cutoffScore: 2,
+  });
+  expect(res.status).toBe(201);
+  return res.body.opening;
+}
+
+beforeAll(async () => {
+  app = await setupTestDb();
+  ({ prisma } = require("../src/db"));
+  const admin = await prisma.user.create({ data: { name: "Admin", email: "admin@test.com", passwordHash: "x", role: "admin" } });
+  adminToken = signToken({ sub: admin.id, role: "admin", email: admin.email }, { expiresIn: "1h" });
+  const s = await prisma.user.create({ data: { name: "Just A Student", email: "plain@example.com", passwordHash: "x", role: "student" } });
+  studentToken = signToken({ sub: s.id, role: "student", email: s.email }, { expiresIn: "1h" });
+  mern = await role("MERN Stack Aptitude", "fullstack");
+  dataScience = await role("Data Science", "datascience");
+  const rows = [];
+  for (const category of ["quantitative", "logical", "verbal", "fullstack", "datascience"]) {
+    for (let n = 1; n <= 5; n++) rows.push({ category, text: `${category} q${n}`, options: ["right", "wrong"], correctIndex: 0 });
+  }
+  await prisma.testQuestion.createMany({ data: rows });
+}, 180000);
+afterAll(async () => { await teardownTestDb(); });
+
+describe("helpers", () => {
+  it("normalises mobile numbers to the site's format", () => {
+    const { normalizePhone } = helpers();
+    expect(normalizePhone("9876543210")).toBe("+91 9876543210");
+    expect(normalizePhone("09876543210")).toBe("+91 9876543210");
+    expect(normalizePhone("919876543210")).toBe("+91 9876543210");
+    expect(normalizePhone("+91 98765 43210")).toBe("+91 9876543210");
+    expect(normalizePhone("+919876543210")).toBe("+91 9876543210");
+    expect(normalizePhone("")).toBe("");
+  });
+  it("reads semesters loosely", () => {
+    const { normalizeSemester } = helpers();
+    expect(normalizeSemester("6th")).toBe("6");
+    expect(normalizeSemester("Sem 4")).toBe("4");
+    expect(normalizeSemester("Graduated")).toBe("graduated");
+  });
+});
+
+describe("POST /api/admin/students/import", () => {
+  it("is for admins only", async () => {
+    const file = csv([HEADER, "Riya Sharma,riya@example.com,9876543210,Riya@2026,MERN Stack,,,"]);
+    expect((await request(app).post("/api/admin/students/import").set("Content-Type", "application/octet-stream").send(file)).status).toBe(401);
+    expect((await upload(file, {}, studentToken)).status).toBe(403);
+  });
+
+  it("rejects a sheet without an email column or with no rows", async () => {
+    expect((await upload(csv(["Name,Password", "A,b"]))).status).toBe(400);
+    expect((await upload(csv([HEADER]))).status).toBe(400);
+  });
+
+  it("checks without saving: lists each row's problems and matches domains to roles", async () => {
+    const res = await upload(csv([
+      HEADER,
+      "Riya Sharma,Riya.Check@example.com,9876543210,Riya@2026,MERN Stack,ABC College,6,2027",
+      "Bad Row,not-an-email,123,short,MERN Stack,,,",
+      "Copy Cat,riya.check@example.com,,Riya@2026,MERN Stack,,,",
+      "Dee Ess,dee.check@example.com,,DeePass99,data science,,,",
+      "Noma Tch,noma.check@example.com,,NomaPass9,Cloud Computing,,,",
+      "Temp User,temp@mailinator.com,,TempPass9,MERN Stack,,,",
+      "Admin Clash,admin@test.com,,Whatever99,MERN Stack,,,",
+    ]));
+    expect(res.status).toBe(200);
+    expect(res.body.committed).toBe(false);
+    expect(res.body.summary).toMatchObject({ rows: 7, ready: 3, withProblems: 4, newAccounts: 3, existingAccounts: 0 });
+    const byRow = Object.fromEntries(res.body.rows.map((r) => [r.row, r]));
+    expect(byRow[3].errors.join(" ")).toMatch(/Email isn't a valid address/);
+    expect(byRow[3].errors.join(" ")).toMatch(/at least 8 characters/);
+    expect(byRow[4].errors).toEqual(["Same email as row 2"]);
+    expect(byRow[7].errors.join(" ")).toMatch(/disposable/);
+    expect(byRow[8].errors).toEqual(["This email belongs to an admin account"]);
+    // No password ever goes back to the browser.
+    expect(JSON.stringify(res.body)).not.toMatch(/Riya@2026/);
+
+    const domains = Object.fromEntries(res.body.domains.map((d) => [d.label, d]));
+    expect(domains["MERN Stack"]).toMatchObject({ openingId: mern._id, count: 1, auto: true });
+    expect(domains["data science"]).toMatchObject({ openingId: dataScience._id, count: 1 });
+    expect(domains["Cloud Computing"]).toMatchObject({ openingId: "", count: 1 });
+
+    expect(await prisma.user.count({ where: { email: { endsWith: ".check@example.com" } } })).toBe(0);
+  });
+
+  it("imports: accounts log in with the sheet's password and get only their domain's test", async () => {
+    mailer.sendTestAccessEmail.mockClear();
+    const res = await upload(csv([
+      HEADER,
+      "Riya Sharma,riya@example.com,9876543210,Riya@2026,MERN Stack,ABC College,6th,2027",
+      "Aman Verma,aman@example.com,+91 91234 56780,Aman#Pass1,Data Science,,,",
+      "Neha Gupta,neha@example.com,,NehaPass99,Cloud Computing,,,",
+      "Bad Row,bad,,x,MERN Stack,,,",
+    ]), { commit: true });
+    expect(res.status).toBe(200);
+    expect(res.body.summary).toMatchObject({ created: 3, updated: 0, skipped: 1, testsGiven: 2, testsWaiting: 0 });
+
+    const riya = await prisma.user.findUnique({ where: { email: "riya@example.com" } });
+    expect(riya).toMatchObject({
+      name: "Riya Sharma", phone: "+91 9876543210", role: "student", internshipDomain: "MERN Stack",
+      college: "ABC College", semester: "6", passingYear: 2027, mustChangePassword: true, profilePending: false, signupPending: false,
+    });
+    expect(riya.importedAt).toBeTruthy();
+    expect(await bcrypt.compare("Riya@2026", riya.passwordHash)).toBe(true);
+
+    // Logs in with the email and password from the sheet.
+    const login = await request(app).post("/api/auth/login").send({ email: "riya@example.com", password: "Riya@2026" });
+    expect(login.status).toBe(200);
+    expect(login.body.user.mustChangePassword).toBe(true);
+
+    // Their dashboard has exactly one test: MERN Stack, ready to start.
+    const mine = await request(app).get("/api/me/job-applications").set("Authorization", `Bearer ${login.body.token}`);
+    expect(mine.body.applications).toHaveLength(1);
+    expect(mine.body.applications[0]).toMatchObject({ status: "test_pending", opening: { _id: mern._id } });
+    const start = await request(app).post(`/api/me/job-applications/${mine.body.applications[0]._id}/test/start`)
+      .set("Authorization", `Bearer ${login.body.token}`).send({ consent: true, adult: true });
+    expect(start.status).toBe(200);
+    expect(start.body.questions.length).toBe(5);
+
+    const aman = await prisma.user.findUnique({ where: { email: "aman@example.com" }, include: { jobApplications: true } });
+    expect(aman.jobApplications.map((a) => a.openingId)).toEqual([dataScience._id]);
+    // A domain with no role: an account, but no test.
+    const neha = await prisma.user.findUnique({ where: { email: "neha@example.com" }, include: { jobApplications: true } });
+    expect(neha.jobApplications).toHaveLength(0);
+    expect(mailer.sendTestAccessEmail).toHaveBeenCalledTimes(2);
+  });
+
+  it("leaves an existing account's password alone and adds its test only once", async () => {
+    const res = await upload(csv([
+      HEADER,
+      "Someone Else,riya@example.com,9000000000,Hijack123,MERN Stack,,,",
+      "Neha Gupta,neha@example.com,,,MERN Stack,,,",
+    ]), { commit: true });
+    expect(res.body.summary).toMatchObject({ created: 0, updated: 2, skipped: 0 });
+    const riya = await prisma.user.findUnique({ where: { email: "riya@example.com" }, include: { jobApplications: true } });
+    expect(riya.name).toBe("Riya Sharma");
+    expect(riya.phone).toBe("+91 9876543210");
+    expect(await bcrypt.compare("Riya@2026", riya.passwordHash)).toBe(true);
+    expect(riya.jobApplications).toHaveLength(1);
+    const neha = await prisma.user.findUnique({ where: { email: "neha@example.com" }, include: { jobApplications: true } });
+    expect(neha.internshipDomain).toBe("MERN Stack");
+    expect(neha.jobApplications.map((a) => [a.openingId, a.status])).toEqual([[mern._id, "test_pending"]]);
+  });
+
+  it("follows the admin's choice of role per domain, and can leave tests locked", async () => {
+    const res = await upload(csv([
+      HEADER,
+      "Kiran Rao,kiran@example.com,,KiranPass1,MERN Stack,,,",
+      "Lata Iyer,lata@example.com,,LataPass11,Cloud Computing,,,",
+    ]), { commit: true, grantNow: false, mustChangePassword: false, domains: { mernstack: "", cloudcomputing: dataScience._id } });
+    expect(res.body.summary).toMatchObject({ created: 2, testsGiven: 0, testsWaiting: 1 });
+    const kiran = await prisma.user.findUnique({ where: { email: "kiran@example.com" }, include: { jobApplications: true } });
+    expect(kiran.mustChangePassword).toBe(false);
+    expect(kiran.jobApplications).toHaveLength(0);
+    const lata = await prisma.user.findUnique({ where: { email: "lata@example.com" }, include: { jobApplications: true } });
+    expect(lata.jobApplications.map((a) => [a.openingId, a.status])).toEqual([[dataScience._id, "awaiting_access"]]);
+
+    // A role id that doesn't exist is refused before anything is written.
+    const bad = await upload(csv([HEADER, "Mona Das,mona@example.com,,MonaPass1,MERN Stack,,,"]), { commit: true, domains: { mernstack: "nope" } });
+    expect(bad.status).toBe(400);
+    expect(await prisma.user.findUnique({ where: { email: "mona@example.com" } })).toBeNull();
+  });
+
+  it("finishes a sign-up left waiting for its code with the sheet's password", async () => {
+    await prisma.user.create({ data: { name: "Placeholder", email: "pending@example.com", passwordHash: await bcrypt.hash("someone-elses", 4), role: "student", signupPending: true, profilePending: true } });
+    const res = await upload(csv([HEADER, "Pia Nair,pending@example.com,9876543211,PiaPass123,Data Science,,,"]), { commit: true });
+    expect(res.body.summary).toMatchObject({ created: 1 });
+    const pia = await prisma.user.findUnique({ where: { email: "pending@example.com" } });
+    expect(pia).toMatchObject({ name: "Pia Nair", signupPending: false, profilePending: false });
+    expect(await bcrypt.compare("PiaPass123", pia.passwordHash)).toBe(true);
+  });
+
+  it("reads Excel (.xlsx) files and reports the sheet's own row numbers", async () => {
+    const ExcelJS = require("exceljs");
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet("Students");
+    ws.addRow(["Full Name", "Email", "Mobile", "Password", "Domain"]);
+    ws.addRow(["Omar Khan", "omar@example.com", 9876543212, "OmarPass1", "MERN Stack"]);
+    ws.addRow([]);
+    ws.addRow(["Short Pass", "short@example.com", 9876543213, "abc", "MERN Stack"]);
+    const buffer = Buffer.from(await wb.xlsx.writeBuffer());
+    const res = await upload(buffer, { commit: true });
+    expect(res.status).toBe(200);
+    expect(res.body.summary).toMatchObject({ created: 1, skipped: 1, testsGiven: 1 });
+    expect(res.body.rows.find((r) => r.status === "skipped").row).toBe(4);
+    const omar = await prisma.user.findUnique({ where: { email: "omar@example.com" } });
+    expect(omar.phone).toBe("+91 9876543212");
+    expect(await bcrypt.compare("OmarPass1", omar.passwordHash)).toBe(true);
+  }, 90000); // loading exceljs into jest's module registry is slow the first time
+});
+
+describe("mobile numbers", () => {
+  it("won't give a new account a number another account or row already has", async () => {
+    const res = await upload(csv([
+      HEADER,
+      "Twin One,twin1@example.com,+91 98765 43210,TwinPass11,MERN Stack,,,", // Riya's number
+      "Twin Two,twin2@example.com,9000011111,TwinPass22,MERN Stack,,,",
+      "Twin Three,twin3@example.com,09000011111,TwinPass33,MERN Stack,,,",
+    ]));
+    const byRow = Object.fromEntries(res.body.rows.map((r) => [r.row, r]));
+    expect(byRow[2].errors).toEqual(["Mobile number is already on another account (riya@example.com)"]);
+    expect(byRow[3].errors).toEqual([]);
+    expect(byRow[4].errors).toEqual(["Same mobile number as row 3"]);
+  });
+
+  it("logs a student in with their mobile number, in any common format", async () => {
+    await prisma.user.update({ where: { email: "riya@example.com" }, data: { activeSessionId: null, activeSessionLastSeenAt: null } });
+    for (const typed of ["9876543210", "+91 98765 43210", "+919876543210", "098765-43210"]) {
+      const res = await request(app).post("/api/auth/login").send({ email: typed, password: "Riya@2026" });
+      expect(res.status).toBe(200);
+      expect(res.body.user.email).toBe("riya@example.com");
+      // One session at a time: end it so the next format can log in.
+      await prisma.user.update({ where: { email: "riya@example.com" }, data: { activeSessionId: null, activeSessionLastSeenAt: null } });
+    }
+    expect((await request(app).post("/api/auth/login").send({ email: "9876543210", password: "wrong-pass" })).status).toBe(401);
+    // A number nobody has never starts a sign-up.
+    const unknown = await request(app).post("/api/auth/login").send({ email: "9111111111", password: "Whatever99" });
+    expect(unknown.status).toBe(401);
+    expect(unknown.body.code).toBeUndefined();
+  });
+
+  it("picks the account by password when a number is shared, and asks for the email if that can't decide", async () => {
+    const hash = (p) => bcrypt.hash(p, 4);
+    await prisma.user.create({ data: { name: "Sib One", email: "sib1@example.com", phone: "+91 9555500000", passwordHash: await hash("SibOnePass"), role: "student" } });
+    await prisma.user.create({ data: { name: "Sib Two", email: "sib2@example.com", phone: "9555500000", passwordHash: await hash("SibTwoPass"), role: "student" } });
+    const two = await request(app).post("/api/auth/login").send({ email: "9555500000", password: "SibTwoPass" });
+    expect(two.status).toBe(200);
+    expect(two.body.user.email).toBe("sib2@example.com");
+    await prisma.user.create({ data: { name: "Sib Three", email: "sib3@example.com", phone: "95555 00000", passwordHash: await hash("SibOnePass"), role: "student" } });
+    const clash = await request(app).post("/api/auth/login").send({ email: "9555500000", password: "SibOnePass" });
+    expect(clash.status).toBe(409);
+    expect(clash.body.code).toBe("PHONE_SHARED");
+  });
+});
+
+describe("POST /api/admin/job-applications/:id/revoke-test", () => {
+  it("locks a test not started yet, and access can be given again", async () => {
+    const aman = await prisma.user.findUnique({ where: { email: "aman@example.com" }, include: { jobApplications: true } });
+    const id = aman.jobApplications[0].id;
+    const revoked = await asAdmin(request(app).post(`/api/admin/job-applications/${id}/revoke-test`)).send({});
+    expect(revoked.status).toBe(200);
+    expect(revoked.body.application.status).toBe("awaiting_access");
+    expect((await asAdmin(request(app).post(`/api/admin/job-applications/${id}/revoke-test`)).send({})).status).toBe(400);
+    const regranted = await asAdmin(request(app).post(`/api/admin/job-applications/${id}/grant-test`)).send({});
+    expect(regranted.body.application.status).toBe("test_pending");
+  });
+
+  it("can't take back a test already started", async () => {
+    const riya = await prisma.user.findUnique({ where: { email: "riya@example.com" }, include: { jobApplications: true } });
+    const res = await asAdmin(request(app).post(`/api/admin/job-applications/${riya.jobApplications[0].id}/revoke-test`)).send({});
+    expect(res.status).toBe(400);
+  });
+});

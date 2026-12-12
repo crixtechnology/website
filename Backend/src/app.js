@@ -29,6 +29,7 @@ const paymentRequestRoutes = require("./routes/paymentRequests");
 const careerRoutes = require("./routes/careers");
 const aptitudeTestRoutes = require("./routes/aptitudeTest");
 const adminCareerRoutes = require("./routes/adminCareers");
+const adminStudentImportRoutes = require("./routes/adminStudentImport");
 const accountRoutes = require("./routes/account");
 const emailCheckRoutes = require("./routes/emailCheck");
 
@@ -95,6 +96,7 @@ app.use("/api", referralRoutes);
 app.use("/api", careerRoutes);
 app.use("/api", aptitudeTestRoutes);
 app.use("/api", adminCareerRoutes);
+app.use("/api", adminStudentImportRoutes);
 app.use("/api", accountRoutes);
 app.use("/api", emailCheckRoutes);
 

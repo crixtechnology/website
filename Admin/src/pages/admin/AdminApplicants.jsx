@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom";
 import {
   getAdminToken, adminGetJobApplications, adminGetJobApplication, adminSetJobApplicationStatus, adminAllowRetest,
   adminExportJobApplications, adminGetJobOpenings, adminGetTestSnapshot, adminGetApplicationCv,
-  adminGrantTestAccess, adminGiveTestAccess, adminGetUsers,
+  adminGrantTestAccess, adminGiveTestAccess, adminRevokeTestAccess, adminGetUsers,
 } from "../../services/api.js";
 import { UserContext } from "../../context/UserContext.jsx";
 import { usePageMeta } from "../../hooks/usePageMeta.js";
@@ -146,6 +146,17 @@ function ApplicantReview({ id, onBack, onChanged }) {
     else setMsg({ kind: "error", text: res.error || "Could not give test access." });
   };
 
+  const takeBackAccess = async () => {
+    if (busy) return;
+    if (!window.confirm(`Take back ${a.user?.name || "this candidate"}'s access to the ${a.opening?.title || ""} aptitude test? It leaves their dashboard until you give access again.`)) return;
+    setBusy(true);
+    setMsg({ kind: "", text: "" });
+    const res = await adminRevokeTestAccess(id);
+    setBusy(false);
+    if (res.ok) { setMsg({ kind: "ok", text: "Done — the test is locked until you give access again." }); await load(); onChanged && onChanged(); }
+    else setMsg({ kind: "error", text: res.error || "Could not take test access back." });
+  };
+
   const canRetest = !!t && t.status === "submitted" && RETEST_FROM.includes(a.status);
   const retest = async () => {
     if (busy) return;
@@ -195,6 +206,16 @@ function ApplicantReview({ id, onBack, onChanged }) {
             <p className="form-note" style={{ margin: "0 0 12px" }}>This candidate has applied and is waiting. The test is free; giving access lets them take it once.</p>
             <div className="admin-actions">
               <button className="btn btn-solid" disabled={busy} onClick={giveAccess}>Give test access</button>
+            </div>
+          </>
+        )}
+
+        {a.status === "test_pending" && !t && (
+          <>
+            <h3 style={{ margin: "22px 0 12px" }}>Test access</h3>
+            <p className="form-note" style={{ margin: "0 0 12px" }}>This candidate can take the test now but hasn't started it. You can lock it again until you give access back.</p>
+            <div className="admin-actions">
+              <button className="btn btn-ghost" disabled={busy} onClick={takeBackAccess}>Take back test access</button>
             </div>
           </>
         )}
