@@ -88,3 +88,13 @@ export function isValidHttpUrl(value) {
     return false;
   }
 }
+
+// The login box holds a mobile number rather than an email: no "@", only
+// digits and the usual separators, 7-15 digits. Same rule as the backend's
+// utils/phone.js looksLikePhone.
+export function looksLikePhone(value) {
+  const text = String(value || "").trim();
+  if (!text || text.includes("@") || !/^\+?[\d\s().-]+$/.test(text)) return false;
+  const n = text.replace(/\D/g, "").length;
+  return n >= 7 && n <= 15;
+}

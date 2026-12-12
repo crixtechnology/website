@@ -647,6 +647,13 @@ export const adminAllowRetest = (id) => adminCall(`/admin/job-applications/${id}
 // Gives test access on a waiting application, or (adminGiveTestAccess) directly to a student for a role.
 export const adminGrantTestAccess = (id) => adminCall(`/admin/job-applications/${id}/grant-test`, jsonBody("POST", {}), "Could not give test access");
 export const adminGiveTestAccess = (payload) => adminCall("/admin/job-applications", jsonBody("POST", payload), "Could not give test access");
+// Takes test access back from a test not started yet; it can be given again later.
+export const adminRevokeTestAccess = (id) => adminCall(`/admin/job-applications/${id}/revoke-test`, jsonBody("POST", {}), "Could not take test access back");
+
+// Admin → Import students. `options`: { commit, grantNow, mustChangePassword, domains: { <domain key>: <role id> | "" } }.
+// commit false only checks the file; nothing is saved.
+export const adminImportStudents = (file, options) =>
+  adminCall(`/admin/students/import${qs({ options: JSON.stringify(options) })}`, { method: "POST", body: file, headers: { "Content-Type": "application/octet-stream" } }, "Could not upload the file");
 
 export const adminGetCareerSettings = () => adminCall("/admin/careers/settings", {}, "Could not load the careers settings");
 export const adminUpdateCareerSettings = (settings) => adminCall("/admin/careers/settings", jsonBody("PUT", settings), "Could not save the careers settings");

@@ -203,7 +203,7 @@ Only do this after confirming it's really them (WhatsApp or phone). Their curren
                         <span className="admin-pill read" title="Name or phone not added yet — they can't buy anything until they are">profile incomplete</span>
                       )}
                     </b>
-                    <span className="admin-row-meta">{u.email} {u.phone ? `· ${u.phone}` : ""} · joined {fmtDate(u.createdAt)}</span>
+                    <span className="admin-row-meta">{u.email} {u.phone ? `· ${u.phone}` : ""} · joined {fmtDate(u.createdAt)}{u.internshipDomain ? ` · domain: ${u.internshipDomain}` : ""}{u.importedAt ? " · imported" : ""}</span>
                   </div>
                 </div>
               ))}

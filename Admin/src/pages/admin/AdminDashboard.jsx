@@ -94,6 +94,7 @@ export default function AdminDashboard() {
       to: "/admin/courses",
     },
     { label: "Users", value: stats.users, sub: "all accounts", to: "/admin/users" },
+    { label: "Import students", value: "Upload", sub: "Excel sheet → accounts + their domain's aptitude test", to: "/admin/import-students" },
     { label: "Subscriptions", value: stats.enrollments, sub: "paid & granted", to: "/admin/students" },
     { label: "Live class schedule", value: "Manage", sub: "Google Meet sessions", to: "/admin/lectures" },
     { label: "Recorded lectures", value: "Manage", sub: "training recordings", to: "/admin/videos" },

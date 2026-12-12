@@ -77,6 +77,13 @@ model User {
   department               String    @default("") @db.VarChar(100)
   semester                 String    @default("") @db.VarChar(16)
   passingYear              Int?
+  // The internship domain the student chose (e.g. "MERN Stack"), as written in
+  // the Excel an admin imported them from (Admin → Import students). The test
+  // they get is the role that domain was matched to at import; this is the
+  // record of what they picked. Empty for accounts made any other way.
+  internshipDomain         String    @default("") @db.VarChar(100)
+  // When an admin created or updated this account from an Excel import.
+  importedAt               DateTime?
   createdAt                DateTime  @default(now())
   updatedAt                DateTime  @updatedAt
 

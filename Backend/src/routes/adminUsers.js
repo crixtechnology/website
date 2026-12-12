@@ -15,6 +15,7 @@ const router = express.Router();
 const SAFE_FIELDS = {
   id: true, name: true, email: true, phone: true, role: true, profilePending: true, createdAt: true,
   college: true, course: true, department: true, semester: true, passingYear: true,
+  internshipDomain: true, importedAt: true,
 };
 
 // ---------- admin: user directory, search + full CRUD ----------
