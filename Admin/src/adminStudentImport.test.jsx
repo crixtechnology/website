@@ -87,8 +87,8 @@ describe("admin student import", () => {
       domains: [],
       openings,
       rows: [
-        { row: 2, name: "Riya", email: "riya@example.com", domain: "MERN Stack", account: "new", errors: [], status: "created", test: "granted" },
-        { row: 3, name: "Neha", email: "neha@example.com", domain: "Cloud", account: "new", errors: [], status: "created", test: "granted" },
+        { row: 2, name: "Riya", email: "riya@example.com", domain: "MERN Stack", account: "new", errors: [], status: "created", tests: [{ role: "MERN Stack Aptitude", result: "granted" }] },
+        { row: 3, name: "Neha", email: "neha@example.com", domain: "Cloud", account: "new", errors: [], status: "created", tests: [{ role: "Data Science", result: "waiting" }] },
         { row: 4, name: "Bad", email: "bad", domain: "", account: "new", errors: ["Email isn't a valid address"], status: "skipped" },
       ],
     });
@@ -96,11 +96,12 @@ describe("admin student import", () => {
 
     expect(window.confirm.mock.calls[0][0]).toMatch(/2 new accounts/);
     expect(api.adminImportStudents).toHaveBeenLastCalledWith(file, {
-      commit: true, grantNow: true, mustChangePassword: true, domains: { mernstack: "r-mern", cloud: "r-ds" },
+      commit: true, grantNow: true, mustChangePassword: true, domains: { mernstack: "r-mern", cloud: "r-ds" }, from: 0, to: 25,
     });
     expect(container.textContent).toContain("Import finished");
     expect(container.textContent).toContain("Account created");
-    expect(container.textContent).toContain("Test ready");
+    expect(container.textContent).toContain("MERN Stack Aptitude: Test ready");
+    expect(container.textContent).toContain("Data Science: Waiting for access");
   });
 
   it("can leave the tests locked and keep the sheet's passwords", async () => {
@@ -114,6 +115,41 @@ describe("admin student import", () => {
     await act(async () => { button("Import 2 students").click(); });
     expect(window.confirm.mock.calls[0][0]).toMatch(/locked until you give access/);
     expect(api.adminImportStudents).toHaveBeenLastCalledWith(file, expect.objectContaining({ commit: true, grantNow: false, mustChangePassword: false }));
+  });
+
+  it("imports a long sheet in slices and adds up the results", async () => {
+    api.getAdminToken.mockReturnValue("token");
+    const big = { ...checked, summary: { ...checked.summary, rows: 60, ready: 60 } };
+    const slice = (n) => ({
+      ok: true, committed: true, domains: [], openings,
+      summary: { created: n, updated: 0, skipped: 0, testsGiven: n, testsWaiting: 0 },
+      rows: Array.from({ length: n }, (_, i) => ({ row: i, name: `S${i}`, email: `s${i}@example.com`, domain: "MERN Stack", account: "new", errors: [], status: "created", tests: [] })),
+    });
+    api.adminImportStudents.mockResolvedValueOnce(big).mockResolvedValueOnce(slice(25)).mockResolvedValueOnce(slice(25)).mockResolvedValueOnce(slice(10));
+    await render();
+    await chooseFile();
+    window.confirm = jest.fn(() => true);
+    await act(async () => { button("Import 60 students").click(); });
+    const ranges = api.adminImportStudents.mock.calls.slice(1).map(([, o]) => [o.from, o.to]);
+    expect(ranges).toEqual([[0, 25], [25, 50], [50, 75]]);
+    expect(container.textContent).toContain("Import finished");
+    expect([...container.querySelectorAll(".ref-stat")].map((el) => el.textContent)[0]).toBe("60new accounts");
+  });
+
+  it("stops on a failed slice, keeping what was saved and saying how to finish", async () => {
+    api.getAdminToken.mockReturnValue("token");
+    const big = { ...checked, summary: { ...checked.summary, rows: 60, ready: 60 } };
+    api.adminImportStudents.mockResolvedValueOnce(big)
+      .mockResolvedValueOnce({ ok: true, summary: { created: 25, updated: 0, skipped: 0, testsGiven: 25, testsWaiting: 0 }, rows: [] })
+      .mockResolvedValueOnce({ ok: false, error: "Could not upload the file" });
+    await render();
+    await chooseFile();
+    window.confirm = jest.fn(() => true);
+    await act(async () => { button("Import 60 students").click(); });
+    expect(api.adminImportStudents).toHaveBeenCalledTimes(3);
+    expect(container.textContent).toContain("Import stopped part-way");
+    expect(container.textContent).toContain("stopped before row 27");
+    expect(container.textContent).toContain("upload the same file again");
   });
 
   it("shows why a file was refused", async () => {

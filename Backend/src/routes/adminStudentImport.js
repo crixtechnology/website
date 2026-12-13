@@ -5,9 +5,10 @@
 //
 // Each domain in the sheet is matched to a career role (JobOpening): the role
 // holds the domain's aptitude test (its own technical question bank, length
-// and cut-off). The student gets a test entry for that one role only, shown on
-// their dashboard under My Applications, so a "MERN Stack" student sees only
-// the MERN Stack test. A role can stay "closed" so it is never listed on the
+// and cut-off). The student gets a test entry for each domain they chose and
+// nothing else, shown on their dashboard, so a "MERN Stack" student sees only
+// the MERN Stack test. A cell may list several domains, comma-separated (how a
+// Google Form's checkboxes export): that student gets each of those tests. A role can stay "closed" so it is never listed on the
 // public careers page and is only reached this way.
 //
 // The admin stays in control of who gets which test:
@@ -33,14 +34,18 @@ const { isDisposableEmail } = require("../utils/disposableEmail");
 const { educationData } = require("../utils/accounts");
 const { grantTestAccess, STATUS_LABELS } = require("../utils/careers");
 const { phoneKey } = require("../utils/phone");
+const { suggestDomain } = require("../utils/emailDomain");
 
 const router = express.Router();
 
-const MAX_IMPORT_BYTES = 2 * 1024 * 1024;
-// Every new account costs a bcrypt hash (~70 ms), so one upload stays well
-// inside a request's time limit.
-const MAX_IMPORT_ROWS = 500;
+const MAX_IMPORT_BYTES = 4 * 1024 * 1024;
+// The import itself runs in slices of rows (options.from / options.to — the
+// admin page sends 25 rows at a time), so no single request nears the
+// server's time limit however long the sheet is.
+const MAX_IMPORT_ROWS = 1000;
 const MAX_DOMAIN_LENGTH = 100;
+// users.internshipDomain holds every domain a student chose, comma-separated.
+const MAX_DOMAINS_LENGTH = 255;
 // A student's application for a role that ended without an offer; a new one can be started.
 const CLOSED_STATUSES = ["not_shortlisted", "rejected"];
 
@@ -61,14 +66,52 @@ const COLUMNS = {
 
 const norm = (v) => String(v || "").toLowerCase().replace(/[^a-z0-9]/g, "");
 
+// Failing an exact name, a header that reads like the field — what a Google
+// Form export has: "Email Address", "Course / Stream", "Current Semester",
+// "Internship Domain(s) you are applying for". Checked left to right, so the
+// form's own fields win over answer columns further along.
+const FUZZY = {
+  email: (h) => h.includes("email") || h.includes("mailid"),
+  phone: (h) => /mobile|phone|contactno|contactnumber|whatsappno|whatsappnumber/.test(h),
+  password: (h) => h.includes("password"),
+  name: (h) => /^(full|student|candidate|your)?name/.test(h),
+  domain: (h) => h.includes("domain"),
+  college: (h) => /college|institute|university/.test(h),
+  course: (h) => /^(course|degree|program)/.test(h),
+  department: (h) => /department|branch/.test(h),
+  semester: (h) => h.includes("semester") || /^(current)?sem/.test(h),
+  passingYear: (h) => /passingyear|yearofpassing|passout|graduationyear/.test(h),
+};
+
 function columnsOf(header) {
   const h = header.map(norm);
   const cols = {};
+  const used = new Set();
   for (const [field, names] of Object.entries(COLUMNS)) {
     const at = h.findIndex((name) => names.includes(name));
-    if (at >= 0) cols[field] = at;
+    if (at >= 0) { cols[field] = at; used.add(at); }
+  }
+  for (const [field, looksLike] of Object.entries(FUZZY)) {
+    if (cols[field] !== undefined) continue;
+    const at = h.findIndex((name, i) => !used.has(i) && looksLike(name));
+    if (at >= 0) { cols[field] = at; used.add(at); }
   }
   return cols;
+}
+
+// One cell can hold several domains — a form's checkboxes come out as
+// "Python Developer, Data Scientist / Analyst". Each becomes its own test.
+function splitDomains(text) {
+  const seen = new Set();
+  const out = [];
+  for (const part of String(text || "").split(/[,;\n]/)) {
+    const label = part.trim().replace(/\s+/g, " ");
+    const key = norm(label);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push({ label, key });
+  }
+  return out;
 }
 
 // "9876543210", "+91 98765 43210", "919876543210", "+1 (555) 123-4567"... ->
@@ -90,11 +133,13 @@ function normalizePhone(raw) {
   return `+${digits}`;
 }
 
-// "5", "5th", "Sem 5", "V"? -> "5"; "Graduated", "Passed out" -> "graduated".
+// "5", "5th", "Sem 5", "Currently in 7th sem" -> "5" / "7"; "Graduated",
+// "Passed out" -> "graduated". A year ("2nd year") isn't a semester: left empty.
 function normalizeSemester(raw) {
   const text = String(raw || "").trim().toLowerCase();
   if (!text) return "";
   if (/grad|pass|complete|alumni/.test(text)) return "graduated";
+  if (/year/.test(text) && !/sem/.test(text)) return "";
   const n = text.match(/\d+/);
   return n ? String(Number(n[0])) : text;
 }
@@ -126,8 +171,13 @@ function parseOptions(raw) {
   for (const v of Object.values(domains)) {
     if (typeof v !== "string") return { error: "Each domain must be matched to a role, or to no test." };
   }
+  // The slice of data rows (0 = the first row under the header) a commit writes.
+  const from = Number.isInteger(o.from) && o.from >= 0 ? o.from : 0;
+  const to = Number.isInteger(o.to) && o.to > from ? o.to : Infinity;
   return {
     commit: o.commit === true,
+    from,
+    to,
     // Both default on: access starts at once, and a password someone else typed into a sheet gets replaced.
     grantNow: o.grantNow !== false,
     mustChangePassword: o.mustChangePassword !== false,
@@ -173,10 +223,10 @@ async function analyse(rows, options) {
       email: cell(r, "email").toLowerCase(),
       phone: normalizePhone(cell(r, "phone")),
       password: cols.password === undefined ? "" : String(r[cols.password] ?? ""),
-      domain: cell(r, "domain").replace(/\s+/g, " "),
+      domains: splitDomains(cell(r, "domain")),
       problems: [],
     };
-    s.domainKey = norm(s.domain);
+    s.domain = s.domains.map((d) => d.label).join(", ");
     const fail = (msg) => s.problems.push(msg);
 
     if (!s.email) fail("Email is empty");
@@ -184,7 +234,8 @@ async function analyse(rows, options) {
     else if (seen.has(s.email)) fail(`Same email as row ${seen.get(s.email)}`);
     else seen.set(s.email, s.row);
 
-    if (s.domain.length > MAX_DOMAIN_LENGTH) fail(`Domain is longer than ${MAX_DOMAIN_LENGTH} characters`);
+    if (s.domains.some((d) => d.label.length > MAX_DOMAIN_LENGTH)) fail(`A domain is longer than ${MAX_DOMAIN_LENGTH} characters`);
+    else if (s.domain.length > MAX_DOMAINS_LENGTH) fail(`The domains together are longer than ${MAX_DOMAINS_LENGTH} characters`);
 
     const account = accountByEmail.get(s.email);
     if (account && account.role === "admin") fail("This email belongs to an admin account");
@@ -196,7 +247,10 @@ async function analyse(rows, options) {
     if (!s.existing) {
       if (!s.name) fail("Name is empty");
       else if (!isValidName(s.name)) fail("Name should be 2–60 letters (spaces, dots, hyphens and apostrophes are fine)");
-      if (s.email && isDisposableEmail(s.email)) fail("Temporary/disposable email addresses aren't allowed");
+      // A slip in a big provider's name ("gmai.com") can never get mail.
+      const typoOf = s.email && isValidEmail(s.email) ? suggestDomain(s.email.split("@")[1]) : "";
+      if (typoOf) fail(`Email looks like a typo — did you mean ${s.email.split("@")[0]}@${typoOf}?`);
+      else if (s.email && isDisposableEmail(s.email)) fail("Temporary/disposable email addresses aren't allowed");
       if (s.phone && !isValidPhone(s.phone)) fail("Mobile number isn't valid");
       else if (s.phone) {
         const key = phoneKey(s.phone);
@@ -219,9 +273,11 @@ async function analyse(rows, options) {
       else s.education = edu.data;
     }
 
-    if (s.domainKey && !s.problems.length) {
-      if (!domains.has(s.domainKey)) domains.set(s.domainKey, { key: s.domainKey, label: s.domain, count: 0 });
-      domains.get(s.domainKey).count += 1;
+    if (!s.problems.length) {
+      for (const d of s.domains) {
+        if (!domains.has(d.key)) domains.set(d.key, { key: d.key, label: d.label, count: 0 });
+        domains.get(d.key).count += 1;
+      }
     }
     return s;
   });
@@ -234,9 +290,10 @@ async function analyse(rows, options) {
     d.openingTitle = opening ? opening.title : "";
     d.auto = !chosen;
   }
+  // The roles a student gets a test for: one per domain, and only once if two
+  // of their domains point at the same role.
   for (const s of students) {
-    const d = s.domainKey ? domains.get(s.domainKey) : null;
-    s.openingId = d ? d.openingId : "";
+    s.openingIds = [...new Set(s.domains.map((d) => (domains.get(d.key) || {}).openingId).filter(Boolean))];
   }
   return { students, domains: [...domains.values()], openings, openingById };
 }
@@ -249,6 +306,7 @@ function rowView(s, extra = {}) {
     email: s.email,
     phone: s.phone,
     domain: s.domain,
+    domains: s.domains.map((d) => d.label),
     account: s.existing ? "existing" : "new",
     errors: s.problems,
     ...extra,
@@ -272,7 +330,7 @@ async function attachTest(userId, openingId, grantNow, adminId) {
 }
 
 // Writes one checked row. Returns its result for the report.
-async function importStudent(s, options, adminId, now) {
+async function importStudent(s, options, adminId, now, openingById) {
   let userId = s.accountId;
   if (!s.existing) {
     const passwordHash = await bcrypt.hash(s.password, 10);
@@ -299,8 +357,11 @@ async function importStudent(s, options, adminId, now) {
   } else if (s.domain) {
     await prisma.user.update({ where: { id: userId }, data: { internshipDomain: s.domain, importedAt: now } });
   }
-  const test = s.openingId ? await attachTest(userId, s.openingId, options.grantNow, adminId) : "none";
-  return { action: s.existing ? "updated" : "created", test };
+  const tests = [];
+  for (const openingId of s.openingIds) {
+    tests.push({ role: openingById.get(openingId).title, result: await attachTest(userId, openingId, options.grantNow, adminId) });
+  }
+  return { action: s.existing ? "updated" : "created", tests };
 }
 
 // Body: the file itself (application/octet-stream).
@@ -331,11 +392,12 @@ router.post(
       const results = [];
       if (options.commit) {
         const now = new Date();
-        for (const s of students) {
+        for (const [index, s] of students.entries()) {
+          if (index < options.from || index >= options.to) continue;
           if (s.problems.length) { results.push(rowView(s, { status: "skipped" })); continue; }
           try {
-            const done = await importStudent(s, options, req.admin.sub, now);
-            results.push(rowView(s, { status: done.action, test: done.test }));
+            const done = await importStudent(s, options, req.admin.sub, now, openingById);
+            results.push(rowView(s, { status: done.action, tests: done.tests }));
           } catch (e) {
             // Made by someone else between the check and this write.
             if (e && e.code === "P2002") results.push(rowView({ ...s, problems: ["An account with this email was created meanwhile — upload again to add its test"] }, { status: "skipped" }));
@@ -362,14 +424,15 @@ router.post(
           withProblems: students.length - ready.length,
           newAccounts: ready.filter((s) => !s.existing).length,
           existingAccounts: ready.filter((s) => s.existing).length,
-          withTest: ready.filter((s) => s.openingId).length,
+          withTest: ready.filter((s) => s.openingIds.length).length,
+          tests: ready.reduce((n, s) => n + s.openingIds.length, 0),
           ...(options.commit
             ? {
                 created: results.filter((r) => r.status === "created").length,
                 updated: results.filter((r) => r.status === "updated").length,
                 skipped: results.filter((r) => r.status === "skipped").length,
-                testsGiven: results.filter((r) => r.test === "granted").length,
-                testsWaiting: results.filter((r) => r.test === "waiting").length,
+                testsGiven: results.reduce((n, r) => n + (r.tests || []).filter((t) => t.result === "granted").length, 0),
+                testsWaiting: results.reduce((n, r) => n + (r.tests || []).filter((t) => t.result === "waiting").length, 0),
               }
             : {}),
         },
@@ -384,4 +447,4 @@ router.post(
 );
 
 module.exports = router;
-module.exports._test = { normalizePhone, normalizeSemester, matchOpening, columnsOf };
+module.exports._test = { normalizePhone, normalizeSemester, matchOpening, columnsOf, splitDomains };

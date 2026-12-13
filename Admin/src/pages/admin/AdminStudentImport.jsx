@@ -17,6 +17,11 @@ const TEST_TEXT = {
   none: "No test",
 };
 const testText = (t) => TEST_TEXT[t] || (t ? t[0].toUpperCase() + t.slice(1) : "");
+// "MERN Stack Aptitude: Test ready · Python Developer: Waiting for access"
+const testsText = (tests) => (tests || []).map((t) => `${t.role}: ${testText(t.result)}`).join(" · ");
+// Rows written per request: keeps each one far inside the server's time limit.
+const BATCH_ROWS = 25;
+const SUMMED = ["created", "updated", "skipped", "testsGiven", "testsWaiting"];
 
 const csvCell = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
 
@@ -47,6 +52,7 @@ export default function AdminStudentImport() {
   const [domainChoice, setDomainChoice] = useState({}); // domain key -> role id | ""
   const [grantNow, setGrantNow] = useState(true);
   const [mustChangePassword, setMustChangePassword] = useState(true);
+  const [progress, setProgress] = useState(null); // { done, total } while importing
 
   const failed = (res) => {
     setError(res.error || "Something went wrong.");
@@ -71,6 +77,7 @@ export default function AdminStudentImport() {
 
   const openings = check ? check.openings || [] : [];
   const ready = check ? check.summary.ready : 0;
+  // Tests to be given: one per student per domain that has a role.
   const withTest = useMemo(
     () => (check ? (check.domains || []).reduce((sum, d) => sum + (domainChoice[d.key] ? d.count : 0), 0) : 0),
     [check, domainChoice],
@@ -84,16 +91,31 @@ export default function AdminStudentImport() {
       `Import ${ready} student${ready === 1 ? "" : "s"}?`,
       check.summary.newAccounts ? `• ${check.summary.newAccounts} new account${check.summary.newAccounts === 1 ? "" : "s"} will be created with the passwords in the sheet.` : "",
       check.summary.existingAccounts ? `• ${check.summary.existingAccounts} already ha${check.summary.existingAccounts === 1 ? "s an account" : "ve accounts"}: only the domain and test are added; their password is not changed.` : "",
-      withTest ? `• ${withTest} will get their domain's aptitude test${grantNow ? " now, and be emailed" : ", locked until you give access in Job applicants"}.` : "",
+      withTest ? `• ${withTest} aptitude test${withTest === 1 ? "" : "s"} will be given (one per domain each student chose)${grantNow ? " — open now, and each student is emailed" : ", locked until you give access in Job applicants"}.` : "",
       problemRows.length ? `• ${problemRows.length} row${problemRows.length === 1 ? "" : "s"} with problems will be skipped.` : "",
     ].filter(Boolean);
     if (!window.confirm(lines.join("\n"))) return;
     setBusy("import");
     setError("");
-    const res = await adminImportStudents(file, { commit: true, grantNow, mustChangePassword, domains: domainChoice });
+    // In slices of rows, one request each; the totals add up as they go.
+    const total = check.summary.rows;
+    const done = { summary: Object.fromEntries(SUMMED.map((k) => [k, 0])), rows: [] };
+    let stopped = "";
+    for (let from = 0; from < total; from += BATCH_ROWS) {
+      setProgress({ done: from, total });
+      const res = await adminImportStudents(file, { commit: true, grantNow, mustChangePassword, domains: domainChoice, from, to: from + BATCH_ROWS });
+      if (!res.ok) {
+        stopped = `${res.error || "Something went wrong."} The import stopped before row ${from + 2}. Everything before it is saved — upload the same file again to finish: students already imported are recognised and get no second test.`;
+        if (!getAdminToken()) { logout(); navigate("/admin", { replace: true }); return; }
+        break;
+      }
+      for (const k of SUMMED) done.summary[k] += res.summary[k] || 0;
+      done.rows.push(...res.rows);
+    }
+    setProgress(null);
     setBusy("");
-    if (!res.ok) { failed(res); return; }
-    setResult(res);
+    setResult(done);
+    setError(stopped);
     setCheck(null);
     setFile(null);
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -102,8 +124,8 @@ export default function AdminStudentImport() {
   const reset = () => { setCheck(null); setResult(null); setFile(null); setError(""); };
 
   const downloadReport = () => {
-    const head = ["row", "name", "email", "mobile", "domain", "account", "result", "test", "problems"];
-    const body = result.rows.map((r) => [r.row, r.name, r.email, r.phone, r.domain, r.account, r.status, testText(r.test), r.errors.join("; ")].map(csvCell).join(","));
+    const head = ["row", "name", "email", "mobile", "domains", "account", "result", "tests", "problems"];
+    const body = result.rows.map((r) => [r.row, r.name, r.email, r.phone, r.domain, r.account, r.status, testsText(r.tests), r.errors.join("; ")].map(csvCell).join(","));
     download("crix-student-import-report.csv", [head.join(","), ...body].join("\r\n"));
   };
 
@@ -123,7 +145,8 @@ export default function AdminStudentImport() {
 
         {result && (
           <div className="admin-form" role="status">
-            <h3 style={{ margin: "0 0 14px" }}>Import finished</h3>
+            <h3 style={{ margin: "0 0 14px" }}>{error ? "Import stopped part-way" : "Import finished"}</h3>
+            {error && <p className="form-error" style={{ marginTop: 0 }}>{error}</p>}
             <div className="ref-stats ref-stats--admin" style={{ marginBottom: 18 }}>
               <div className="ref-stat"><b>{result.summary.created}</b><span>new accounts</span></div>
               <div className="ref-stat"><b>{result.summary.updated}</b><span>existing accounts updated</span></div>
@@ -146,7 +169,7 @@ export default function AdminStudentImport() {
                   </div>
                   <div className="admin-row-main" style={{ textAlign: "right" }}>
                     <span>{r.status === "created" ? "Account created" : r.status === "updated" ? "Existing account" : "Skipped"}</span>
-                    {r.test && <span className="admin-row-meta">{testText(r.test)}</span>}
+                    {r.tests && r.tests.length > 0 && <span className="admin-row-meta">{testsText(r.tests)}</span>}
                   </div>
                 </div>
               ))}
@@ -164,7 +187,9 @@ export default function AdminStudentImport() {
             <p className="form-note" style={{ margin: "0 0 8px" }}>
               First row: <b>name, email, mobile, password, domain</b>. Optional: college, course, department, semester, passing year.
               Passwords need 8–72 characters. Students log in with their email or their mobile number, so each number must be on one account only.
-              A 10-digit mobile number is taken as Indian (+91). Up to 500 students per file.
+              A 10-digit mobile number is taken as Indian (+91). Up to 1000 students per file.
+              A domain cell can list several domains separated by commas (as a Google Form exports them) — the student gets a test for each.
+              Google Form exports work as they are: extra columns (timestamp, score, answers) are ignored.
             </p>
             <p className="form-note" style={{ margin: "0 0 14px" }}>
               Each domain is matched to a role in <Link to="/admin/job-openings">Job openings</Link>, whose test settings and technical question set it uses.
@@ -191,7 +216,7 @@ export default function AdminStudentImport() {
                 <div className="ref-stat"><b>{check.summary.rows}</b><span>rows in the file</span></div>
                 <div className="ref-stat"><b>{check.summary.newAccounts}</b><span>new accounts</span></div>
                 <div className="ref-stat"><b>{check.summary.existingAccounts}</b><span>already have an account</span></div>
-                <div className="ref-stat"><b>{withTest}</b><span>will get a test</span></div>
+                <div className="ref-stat"><b>{withTest}</b><span>tests to give</span></div>
                 <div className="ref-stat"><b>{check.summary.withProblems}</b><span>rows with problems</span></div>
               </div>
               {check.summary.existingAccounts > 0 && (
@@ -248,7 +273,7 @@ export default function AdminStudentImport() {
               {error && <p className="form-error">{error}</p>}
               <div className="admin-actions" style={{ marginTop: 16 }}>
                 <button className="btn btn-solid" disabled={!!busy || !ready} onClick={runImport}>
-                  {busy === "import" ? "Importing… (this can take a minute)" : ready ? `Import ${ready} student${ready === 1 ? "" : "s"}` : "Nothing to import"}
+                  {busy === "import" ? `Importing… ${progress ? `${Math.min(progress.done, progress.total)} of ${progress.total} rows` : ""}` : ready ? `Import ${ready} student${ready === 1 ? "" : "s"}` : "Nothing to import"}
                 </button>
                 <button className="btn btn-ghost" disabled={!!busy} onClick={reset}>Cancel</button>
               </div>
