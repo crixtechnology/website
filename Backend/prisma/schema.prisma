@@ -776,6 +776,12 @@ model JobOpening {
   questionCounts   Json          @default("{}")
   marksPerQuestion Float         @default(1)
   cutoffScore      Float         @default(0)
+  // When candidates may START this role's test (null = no limit on that
+  // side). The test shows on their dashboard as soon as they have access, but
+  // can only be started inside this window; one already started keeps its
+  // full time even if the window closes meanwhile. Set in Admin → Job openings.
+  testOpensAt      DateTime?
+  testClosesAt     DateTime?
   createdAt        DateTime      @default(now())
   updatedAt        DateTime      @updatedAt
 

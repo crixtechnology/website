@@ -116,3 +116,33 @@ it("finds a role by title, skill or duration without scrolling the list", async 
   await act(async () => { fill(q(".admin-search"), "nothing like this"); });
   expect(container.textContent).toContain("No roles match that search.");
 });
+
+it("sets when the test can be started, in India time, and shows it on the role", async () => {
+  api.getAdminToken.mockReturnValue("token");
+  const windowed = { ...role, test: { ...role.test, opensAt: "2026-12-14T18:30:00.000Z", closesAt: "2026-12-16T18:30:00.000Z" } };
+  api.adminGetJobOpenings.mockResolvedValue({ ok: true, openings: [windowed], bank: {} });
+  api.adminUpdateJobOpening.mockResolvedValue({ ok: true });
+  await act(async () => {
+    root.render(
+      <UserContext.Provider value={{ isLoggedIn: true, isAdmin: true, user: null, logout: jest.fn() }}>
+        <MemoryRouter><AdminJobOpenings /></MemoryRouter>
+      </UserContext.Provider>
+    );
+  });
+  expect(container.textContent).toContain("Test can be started 15 Dec 2026, 12:00 am IST – 17 Dec 2026, 12:00 am IST");
+  await act(async () => { qa(".admin-row button").find((b) => b.textContent === "Edit").click(); });
+  // Shown in the boxes as India time, whatever the computer's own time zone.
+  expect(q("#jo-opens").value).toBe("2026-12-15T00:00");
+  expect(q("#jo-closes").value).toBe("2026-12-17T00:00");
+
+  await act(async () => { fill(q("#jo-closes"), "2026-12-16T12:00"); });
+  await act(async () => { q("form").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
+  expect(api.adminUpdateJobOpening.mock.calls[0][1]).toMatchObject({ testOpensAt: "2026-12-14T18:30:00.000Z", testClosesAt: "2026-12-16T06:30:00.000Z" });
+
+  // Closing before it opens is caught before saving.
+  await act(async () => { qa(".admin-row button").find((b) => b.textContent === "Edit").click(); });
+  await act(async () => { fill(q("#jo-closes"), "2026-12-14T00:00"); });
+  await act(async () => { q("form").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
+  expect(api.adminUpdateJobOpening).toHaveBeenCalledTimes(1);
+  expect(container.textContent).toContain("The test must close after it opens.");
+});

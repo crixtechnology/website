@@ -237,7 +237,7 @@ export default function AdminStudentImport() {
                       onChange={(e) => setDomainChoice((c) => ({ ...c, [d.key]: e.target.value }))}>
                       <option value="">— No test —</option>
                       {openings.map((o) => (
-                        <option key={o._id} value={o._id}>{o.title}{o.status === "closed" ? " (closed — not on the careers page)" : ""}</option>
+                        <option key={o._id} value={o._id}>{o.title}{o.audience === "free" ? " (old free-internship role — not editable in Job openings)" : o.status === "closed" ? " (closed — not on the careers page)" : ""}</option>
                       ))}
                     </select>
                   </div>

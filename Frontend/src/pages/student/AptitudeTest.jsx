@@ -4,7 +4,7 @@ import { UserContext } from "../../context/UserContext.jsx";
 import { usePageMeta } from "../../hooks/usePageMeta.js";
 import { useNoIndex } from "../../hooks/useNoIndex.js";
 import { Alert, DownloadPdfButton } from "../../components/ui.jsx";
-import { testRuleLines, careersRulesDocument } from "../../data/careers.js";
+import { testRuleLines, careersRulesDocument, testWindow, formatIST } from "../../data/careers.js";
 import {
   getTestInfo, startTest, saveTestAnswer, testHeartbeat, reportTestViolation, submitTest, uploadTestSnapshot,
 } from "../../services/api.js";
@@ -543,6 +543,17 @@ function TestLobby({ info, camera, onEnableCamera, onStart, starting, error }) {
   const resuming = info.state === "in_progress";
   const app = inDesktopApp();
 
+  // The test's start window, judged by the server's clock (not this
+  // computer's), re-checked every 15 seconds so Start turns on by itself once
+  // it opens. The server checks again when Start is pressed.
+  const [skew] = useState(() => (info.serverNow ? new Date(info.serverNow).getTime() - Date.now() : 0));
+  const [now, setNow] = useState(() => Date.now() + skew);
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now() + skew), 15000);
+    return () => clearInterval(id);
+  }, [skew]);
+  const win = resuming ? { state: "open" } : testWindow({ opensAt: rules.opensAt, closesAt: rules.closesAt }, now);
+
   useEffect(() => {
     const video = videoRef.current;
     if (!video || !camera.stream) return;
@@ -554,7 +565,7 @@ function TestLobby({ info, camera, onEnableCamera, onStart, starting, error }) {
   const needsApp = rules.requireDesktopApp && !app;
   const noFullscreen = !app && !canFullscreen();
   const cameraReady = !!camera.stream || !rules.requireWebcam;
-  const canStart = (resuming || agreed) && cameraReady && !needsApp && !noFullscreen && !starting;
+  const canStart = (resuming || agreed) && cameraReady && !needsApp && !noFullscreen && !starting && win.state === "open";
 
   return (
     <section className="section" style={{ paddingTop: 140 }}>
@@ -611,6 +622,17 @@ function TestLobby({ info, camera, onEnableCamera, onStart, starting, error }) {
           </label>
         )}
 
+        {win.state === "not_yet" && (
+          <Alert inline kind="info">
+            This test opens at {formatIST(rules.opensAt)}{rules.closesAt ? ` and can be started until ${formatIST(rules.closesAt)}` : ""}. Keep this page open — Start turns on by itself when it opens.
+          </Alert>
+        )}
+        {win.state === "closed" && (
+          <Alert inline kind="error">This test could only be started until {formatIST(rules.closesAt)}, and that time has passed.</Alert>
+        )}
+        {win.state === "open" && !resuming && rules.closesAt && (
+          <p className="form-note">Start before {formatIST(rules.closesAt)}. Once started, you get the full {rules.durationMinutes} minutes.</p>
+        )}
         {needsApp && <Alert inline kind="error">This test can only be taken in the Crix test app.</Alert>}
         {noFullscreen && <Alert inline kind="error">This browser can't show the test in full screen. Please use Chrome, Edge or Firefox on a laptop or desktop computer.</Alert>}
         {error && <Alert inline kind="error">{error}</Alert>}
@@ -619,7 +641,7 @@ function TestLobby({ info, camera, onEnableCamera, onStart, starting, error }) {
         <button className="btn btn-solid" disabled={!canStart} onClick={() => (!resuming && onPhone() ? setPhoneWarning(true) : onStart())} style={{ minWidth: 220 }}>
           {starting ? "Starting…" : resuming ? "Resume Test" : "Start Test"}
         </button>
-        {!resuming && !canStart && !starting && !needsApp && !noFullscreen && (
+        {!resuming && !canStart && !starting && !needsApp && !noFullscreen && win.state === "open" && (
           <p className="form-note">{!cameraReady ? "Turn on your webcam to continue." : "Tick the box above to continue."}</p>
         )}
       </div>

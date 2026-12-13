@@ -20,7 +20,7 @@ const { testApiLimiter } = require("../utils/testRateLimit");
 const { getCareerSettings } = require("../utils/careerSettings");
 const { saveSnapshot, PENDING_PREFIX } = require("../utils/proctorStorage");
 const {
-  normalizeCounts, buildPaper, publicPaper, finalizeAttempt, describeUserAgent, verifyDesktopAppToken,
+  normalizeCounts, buildPaper, publicPaper, finalizeAttempt, describeUserAgent, verifyDesktopAppToken, testWindowState, testWindowText,
 } = require("../utils/careers");
 
 const router = express.Router();
@@ -52,6 +52,10 @@ const remainingMs = (attempt) => Math.max(0, attempt.endsAt.getTime() - Date.now
 function rulesFor(opening, settings) {
   const counts = normalizeCounts(opening.questionCounts);
   return {
+    // When the test can be started (null = no limit), and whether it can be now.
+    opensAt: opening.testOpensAt || null,
+    closesAt: opening.testClosesAt || null,
+    window: testWindowState(opening),
     durationMinutes: opening.durationMinutes,
     questions: Object.values(counts).reduce((a, b) => a + b, 0),
     marksPerQuestion: opening.marksPerQuestion,
@@ -137,6 +141,20 @@ router.post("/me/job-applications/:id/test/start", requireAuth, testApiLimiter, 
     if (!attempt) {
       if (application.status === "awaiting_access") return res.status(400).json({ ok: false, error: "This test isn't open for you yet — Crix will give you access and let you know by email." });
       if (application.status !== "test_pending") return res.status(400).json({ ok: false, error: "This test has already been taken." });
+      // Only inside the role's test window (a test already started, above, carries on).
+      const windowState = testWindowState(application.opening);
+      if (windowState !== "open") {
+        const opening = application.opening;
+        return res.status(400).json({
+          ok: false,
+          code: windowState === "not_yet" ? "TEST_NOT_OPEN" : "TEST_CLOSED",
+          opensAt: opening.testOpensAt,
+          closesAt: opening.testClosesAt,
+          error: windowState === "not_yet"
+            ? `This test opens at ${testWindowText({ testOpensAt: opening.testOpensAt }).replace(/^from /, "")}. Come back then to start it.`
+            : `This test could only be started ${testWindowText(opening)}, and that time has passed.`,
+        });
+      }
       if (consent !== true) return res.status(400).json({ ok: false, error: "Please accept the test rules and webcam monitoring to start." });
       // Adults only. Confirmed when they applied; when an admin gave access
       // directly (no application of their own), it is confirmed here, with the same box as the rules.

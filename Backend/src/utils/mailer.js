@@ -720,10 +720,13 @@ async function sendSignupBonusEmail({ to, name, credits, expiryMonths }) {
 
 // ---------- test access given by an admin ----------
 // The candidate can now take the aptitude test (utils/careers.js grantTestAccess).
-async function sendTestAccessEmail({ to, name, roleTitle, durationMinutes }) {
+// `window`: when the test can be started, in words ("between 15 Dec 2026,
+// 12:00 am IST and 17 Dec 2026, 12:00 am IST"), or "" when any time.
+async function sendTestAccessEmail({ to, name, roleTitle, durationMinutes, window = "" }) {
   if (!to) return { sent: false, reason: "No email" };
   const link = `${siteOrigin()}/dashboard?tab=applications`;
-  const length = durationMinutes ? ` It takes ${durationMinutes} minutes and can be taken once.` : " It can be taken once.";
+  const length = (durationMinutes ? ` It takes ${durationMinutes} minutes and can be taken once.` : " It can be taken once.")
+    + (window ? ` You can start it ${window}.` : "");
   const html = layout({
     preheader: `Your ${roleTitle} aptitude test is ready to take.`,
     title: "Your aptitude test is ready",

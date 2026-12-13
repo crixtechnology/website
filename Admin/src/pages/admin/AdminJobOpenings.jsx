@@ -18,8 +18,21 @@ const EMPTY_FORM = {
   title: "", summary: "", techCategory: "web", skills: "", responsibilities: "", eligibility: "",
   stipend: "Up to ₹6,000/month (performance based)", experience: "0–1 year (freshers welcome)", duration: "3 months", mode: "Remote / Ahmedabad",
   startsOn: "", group: "", positions: "", order: "", durationMinutes: "30", quantitative: "10", logical: "10", verbal: "10", technical: "10",
-  marksPerQuestion: "1", cutoffScore: "0",
+  marksPerQuestion: "1", cutoffScore: "0", testOpensAt: "", testClosesAt: "",
 };
+
+// The test window is typed and shown in India time whatever the browser's
+// clock says: "2026-12-15T00:00" in the box is 15 Dec 2026, 12:00 am IST.
+const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
+const istInputValue = (iso) => (iso ? new Date(new Date(iso).getTime() + IST_OFFSET_MS).toISOString().slice(0, 16) : "");
+const isoFromIstInput = (value) => (value ? new Date(`${value}:00+05:30`).toISOString() : null);
+const istLabel = (iso) =>
+  new Date(iso).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit", hour12: true }) + " IST";
+export function testWindowLine(test) {
+  if (!test || (!test.opensAt && !test.closesAt)) return "";
+  if (test.opensAt && test.closesAt) return `Test can be started ${istLabel(test.opensAt)} – ${istLabel(test.closesAt)}`;
+  return test.opensAt ? `Test can be started from ${istLabel(test.opensAt)}` : `Test can be started until ${istLabel(test.closesAt)}`;
+}
 
 function openingToForm(o) {
   const c = o.test.questionCounts || {};
@@ -34,6 +47,7 @@ function openingToForm(o) {
     order: String(o.order ?? ""), durationMinutes: String(o.test.durationMinutes),
     quantitative: String(c.quantitative ?? 0), logical: String(c.logical ?? 0), verbal: String(c.verbal ?? 0), technical: String(c.technical ?? 0),
     marksPerQuestion: String(o.test.marksPerQuestion), cutoffScore: String(o.test.cutoffScore ?? 0),
+    testOpensAt: istInputValue(o.test.opensAt), testClosesAt: istInputValue(o.test.closesAt),
   };
 }
 
@@ -97,6 +111,7 @@ export function OpeningForm({ editing, copyFrom = null, onSaved, onCancel, head 
     if (!form.title.trim()) { setError("The title is required."); return; }
     const positions = Number(form.positions);
     if (!Number.isInteger(positions) || positions < 1 || positions > 1000) { setError("Enter how many positions this role has (1 to 1000)."); return; }
+    if (form.testOpensAt && form.testClosesAt && form.testClosesAt <= form.testOpensAt) { setError("The test must close after it opens."); return; }
     setSaving(true);
     setError("");
     const payload = {
@@ -113,6 +128,7 @@ export function OpeningForm({ editing, copyFrom = null, onSaved, onCancel, head 
       durationMinutes: Number(form.durationMinutes),
       questionCounts: Object.fromEntries(COUNT_FIELDS.map(([k]) => [k, Number(form[k])])),
       marksPerQuestion: Number(form.marksPerQuestion), cutoffScore: Number(form.cutoffScore),
+      testOpensAt: isoFromIstInput(form.testOpensAt), testClosesAt: isoFromIstInput(form.testClosesAt),
     };
     const res = editingId ? await adminUpdateJobOpening(editingId, payload) : await adminCreateJobOpening(payload);
     setSaving(false);
@@ -179,7 +195,15 @@ export function OpeningForm({ editing, copyFrom = null, onSaved, onCancel, head 
           <input id="jo-marks" type="number" min="0.25" step="0.25" value={form.marksPerQuestion} onChange={set("marksPerQuestion")} /></div>
         <div className="field"><label htmlFor="jo-cutoff">Cut-off score</label>
           <input id="jo-cutoff" type="number" min="0" step="0.25" value={form.cutoffScore} onChange={set("cutoffScore")} /></div>
+        <div className="field"><label htmlFor="jo-opens">Test can be started from (IST)</label>
+          <input id="jo-opens" type="datetime-local" value={form.testOpensAt} onChange={set("testOpensAt")} /></div>
+        <div className="field"><label htmlFor="jo-closes">Test can be started until (IST)</label>
+          <input id="jo-closes" type="datetime-local" value={form.testClosesAt} onChange={set("testClosesAt")} /></div>
       </div>
+      <p className="form-note" style={{ margin: "-4px 0 8px" }}>
+        Leave both empty to let candidates start the test any time once they have access. Outside these times the test still shows on their
+        dashboard, with when it opens, but can't be started. A test already started keeps its full time even if the window closes meanwhile.
+      </p>
       <p className="form-note" style={{ margin: "-4px 0 16px" }}>
         Each candidate gets a random pick from every category, with the options shuffled. This test is out of {totalMarks} marks.
         Changes apply to tests started from now on — a test already under way keeps the rules it started with.
@@ -234,6 +258,7 @@ export function OpeningList({ openings, bank, onEdit, onCopy, onChanged, empty }
                   {o.applicants} applicant{o.applicants === 1 ? "" : "s"} · free to apply · {o.test.questions} questions in {o.test.durationMinutes} min ·
                   {" "}+{o.test.marksPerQuestion} each · cut-off {o.test.cutoffScore}
                 </span>
+                {testWindowLine(o.test) && <span className="admin-row-meta">{testWindowLine(o.test)}</span>}
                 <span className="admin-row-meta" style={o.positions && o.positions.left === 0 ? { color: "var(--amber)" } : !o.positions ? { color: "var(--muted)" } : undefined}>
                   {positionsLine(o.positions)}
                   {o.positions && (o.positions.left === 0 ? " — full, no new applications" : ` · ${o.positions.left} left`)}
