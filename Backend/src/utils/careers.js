@@ -63,6 +63,28 @@ const STATUS_LABELS = {
 
 const list = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === "string" && x.trim()) : []);
 
+// Whether a role's test can be started now: "open", "not_yet" (before
+// testOpensAt) or "closed" (from testClosesAt on).
+function testWindowState(o, now = new Date()) {
+  if (o && o.testOpensAt && now < o.testOpensAt) return "not_yet";
+  if (o && o.testClosesAt && now >= o.testClosesAt) return "closed";
+  return "open";
+}
+
+// "15 Dec 2026, 12:00 am IST"
+const istText = (d) =>
+  `${new Date(d).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit", hour12: true })} IST`;
+
+// The window in words, for messages: "between 15 Dec 2026, 12:00 am IST and
+// 17 Dec 2026, 12:00 am IST", "from …", "until …", or "" when there is none.
+function testWindowText(o) {
+  if (!o) return "";
+  if (o.testOpensAt && o.testClosesAt) return `between ${istText(o.testOpensAt)} and ${istText(o.testClosesAt)}`;
+  if (o.testOpensAt) return `from ${istText(o.testOpensAt)}`;
+  if (o.testClosesAt) return `until ${istText(o.testClosesAt)}`;
+  return "";
+}
+
 // Add to a jobOpening query (include) so shapeOpening can tell how many of the
 // role's positions are filled: one per applicant marked "selected".
 const OPENING_COUNTS = { _count: { select: { applications: { where: { status: "selected" } } } } };
@@ -102,6 +124,8 @@ function shapeOpening(o, { admin = false } = {}) {
       durationMinutes: o.durationMinutes,
       questions: Object.values(counts).reduce((a, b) => a + b, 0),
       marksPerQuestion: o.marksPerQuestion,
+      opensAt: o.testOpensAt || null,
+      closesAt: o.testClosesAt || null,
       ...(admin ? { questionCounts: counts, cutoffScore: o.cutoffScore } : {}),
     },
   };
@@ -121,13 +145,16 @@ async function grantTestAccess(applicationId, adminId) {
   if (changed.count !== 1) return null;
   const application = await prisma.jobApplication.findUnique({
     where: { id: applicationId },
-    include: { user: { select: { id: true, name: true, email: true } }, opening: { select: { title: true, durationMinutes: true } } },
+    include: { user: { select: { id: true, name: true, email: true } }, opening: { select: { title: true, durationMinutes: true, testOpensAt: true, testClosesAt: true } } },
   });
   if (application && application.user) {
     const roleTitle = application.opening ? application.opening.title : "the role";
+    const when = testWindowText(application.opening);
     await addNotification(application.user.id, {
       title: "Your aptitude test is ready",
-      body: `You can now take the ${roleTitle} aptitude test from My Applications.`,
+      body: when
+        ? `You can take the ${roleTitle} aptitude test ${when}, from My Applications.`
+        : `You can now take the ${roleTitle} aptitude test from My Applications.`,
       link: "/dashboard?tab=applications",
     });
     sendCareerEmail("sendTestAccessEmail", {
@@ -135,6 +162,7 @@ async function grantTestAccess(applicationId, adminId) {
       name: application.user.name,
       roleTitle,
       durationMinutes: application.opening ? application.opening.durationMinutes : null,
+      window: when,
     });
   }
   return application;
@@ -364,6 +392,8 @@ module.exports = {
   positionsOf,
   OPENING_COUNTS,
   grantTestAccess,
+  testWindowState,
+  testWindowText,
   shuffle,
   buildPaper,
   publicPaper,

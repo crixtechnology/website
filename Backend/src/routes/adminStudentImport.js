@@ -168,7 +168,12 @@ function matchOpening(label, openings) {
   for (const test of tests) {
     const found = openings.filter(test);
     if (found.length === 1) return found[0];
-    if (found.length > 1) return null;
+    if (found.length > 1) {
+      // An old free-internship role (no longer editable in Admin) loses to a
+      // current role of the same name; anything else stays the admin's pick.
+      const current = found.filter((o) => o.audience !== "free");
+      return current.length === 1 ? current[0] : null;
+    }
   }
   return null;
 }

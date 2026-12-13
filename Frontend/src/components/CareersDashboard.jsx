@@ -5,7 +5,7 @@ import {
   getNotifications, markNotificationsRead, clearNotifications, clearJobApplications,
 } from "../services/api.js";
 import { Alert, burstConfetti, TermsCheckbox } from "./ui.jsx";
-import { formatIST, isRoleFull, positionsLabel } from "../data/careers.js";
+import { formatIST, isRoleFull, positionsLabel, testWindow } from "../data/careers.js";
 import { stipendText } from "../utils/positions.js";
 
 // The careers sections of My Dashboard (pages/student/MyCourses.jsx):
@@ -358,6 +358,8 @@ export function ApplicationsTab({ onGoToApply }) {
       <div className="admin-list">
         {applications.map((a) => {
           const t = a.attempt;
+          // A test not started yet can only be started inside its window.
+          const win = a.status === "test_pending" && !t ? testWindow(a.opening?.test) : null;
           return (
             <div className="admin-row job-app" key={a._id}>
               <div className="job-app-top">
@@ -368,9 +370,12 @@ export function ApplicationsTab({ onGoToApply }) {
                     {a.testAccessAt ? ` · test ready ${formatIST(a.testAccessAt, false)}` : ""}
                     {t && t.submittedAt ? ` · test submitted ${formatIST(t.submittedAt)}` : ""}
                   </span>
+                  {win && win.text && <span className="admin-row-meta" style={win.state === "closed" ? { color: "var(--amber)" } : undefined}>{win.text}</span>}
                 </div>
                 <div className="admin-row-actions" style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-                  {a.status === "test_pending" && <Link className="btn btn-solid" to={`/test/${a._id}`}>{t ? "Resume test →" : "Start test →"}</Link>}
+                  {a.status === "test_pending" && (!win || win.state === "open"
+                    ? <Link className="btn btn-solid" to={`/test/${a._id}`}>{t ? "Resume test →" : "Start test →"}</Link>
+                    : <button type="button" className="btn btn-ghost" disabled>{win.state === "not_yet" ? "Not open yet" : "Test closed"}</button>)}
                   {CLOSED.includes(a.status) && (
                     <button className="btn btn-ghost" disabled={!!busy} onClick={() => clear(a._id)}>
                       {busy === `clear-${a._id}` ? "Clearing…" : "Clear"}

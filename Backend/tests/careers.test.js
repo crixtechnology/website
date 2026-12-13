@@ -314,7 +314,7 @@ describe("job openings", () => {
     expect(slugs).toContain(o.slug);
     expect(slugs).not.toContain(closed.slug);
     const shown = res.body.openings.find((x) => x.slug === o.slug);
-    expect(shown.test).toEqual({ durationMinutes: 30, questions: 10, marksPerQuestion: 1 });
+    expect(shown.test).toEqual({ durationMinutes: 30, questions: 10, marksPerQuestion: 1, opensAt: null, closesAt: null });
     expect(res.body.terms).toMatchObject({ creditExpiryMonths: 12 });
     // Applying is free: no fee is quoted anywhere.
     expect(res.body.terms.testFee).toBeUndefined();

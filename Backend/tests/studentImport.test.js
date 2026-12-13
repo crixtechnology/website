@@ -86,6 +86,8 @@ describe("helpers", () => {
     expect(pick("Cloud Computing")).toBeUndefined();
     // An exact title still beats a looser word match.
     expect(pick("Python Developer", [...roles, role("Python Developer")])).toBe("Python Developer");
+    // A current role beats an old free-internship role of the same name.
+    expect(matchOpening("Python Developer", [role("Python Developer Intern", { id: "old", audience: "free" }), role("Python Developer Intern", { id: "new", audience: "general" })]).id).toBe("new");
     // The same role in two durations is ambiguous.
     expect(pick("Python Developer", [...roles, role("Python Developer Intern (6 months)")])).toBeUndefined();
   });
@@ -348,5 +350,76 @@ describe("POST /api/admin/job-applications/:id/revoke-test", () => {
     const riya = await prisma.user.findUnique({ where: { email: "riya@example.com" }, include: { jobApplications: true } });
     const res = await asAdmin(request(app).post(`/api/admin/job-applications/${riya.jobApplications[0].id}/revoke-test`)).send({});
     expect(res.status).toBe(400);
+  });
+});
+
+describe("test window (when a role's test can be started)", () => {
+  const H = 60 * 60 * 1000;
+  let windowed;
+  const setWindow = (opensAt, closesAt) =>
+    asAdmin(request(app).put(`/api/admin/job-openings/${windowed._id}`)).send({ testOpensAt: opensAt, testClosesAt: closesAt });
+  const loginAs = async (email, password) => {
+    await prisma.user.update({ where: { email }, data: { activeSessionId: null, activeSessionLastSeenAt: null } });
+    return (await request(app).post("/api/auth/login").send({ email, password })).body.token;
+  };
+
+  beforeAll(async () => { windowed = await role("Windowed Role", "fullstack"); });
+
+  it("is validated and shown with the role", async () => {
+    expect((await setWindow("not a date", null)).status).toBe(400);
+    expect((await setWindow("2026-12-17T00:00:00+05:30", "2026-12-15T00:00:00+05:30")).body.error).toBe("The test must close after it opens.");
+    const ok = await setWindow("2026-12-15T00:00:00+05:30", "2026-12-17T00:00:00+05:30");
+    expect(ok.status).toBe(200);
+    expect(ok.body.opening.test).toMatchObject({ opensAt: "2026-12-14T18:30:00.000Z", closesAt: "2026-12-16T18:30:00.000Z" });
+  });
+
+  it("shows the test before it opens but only lets it start inside the window", async () => {
+    const opens = new Date(Date.now() + 2 * H);
+    const closes = new Date(Date.now() + 50 * H);
+    await setWindow(opens.toISOString(), closes.toISOString());
+    mailer.sendTestAccessEmail.mockClear();
+    await upload(csv([HEADER, "Win Dow,window1@example.com,,WindowPass1,Windowed Role,,,"]), { commit: true });
+    // The email and the dashboard notice say when it can be started.
+    expect(mailer.sendTestAccessEmail.mock.calls[0][0].window).toMatch(/^between .+ IST and .+ IST$/);
+    const user = await prisma.user.findUnique({ where: { email: "window1@example.com" }, include: { notifications: true, jobApplications: true } });
+    expect(user.notifications[0].body).toMatch(/aptitude test between .+ IST and .+ IST, from My Applications/);
+    const token = await loginAs("window1@example.com", "WindowPass1");
+    const id = user.jobApplications[0].id;
+
+    // On the dashboard, with its window.
+    const mine = await request(app).get("/api/me/job-applications").set("Authorization", `Bearer ${token}`);
+    expect(mine.body.applications[0]).toMatchObject({ status: "test_pending", opening: { test: { opensAt: opens.toISOString(), closesAt: closes.toISOString() } } });
+    const info = await request(app).get(`/api/me/job-applications/${id}/test`).set("Authorization", `Bearer ${token}`);
+    expect(info.body).toMatchObject({ state: "ready", rules: { window: "not_yet" } });
+
+    // Too early.
+    const early = await request(app).post(`/api/me/job-applications/${id}/test/start`).set("Authorization", `Bearer ${token}`).send({ consent: true, adult: true });
+    expect(early.status).toBe(400);
+    expect(early.body.code).toBe("TEST_NOT_OPEN");
+    expect(early.body.error).toMatch(/^This test opens at .+ IST\./);
+    expect(await prisma.testAttempt.count({ where: { applicationId: id } })).toBe(0);
+
+    // Open now: it starts — and keeps going after the window closes.
+    await setWindow(new Date(Date.now() - H).toISOString(), closes.toISOString());
+    const started = await request(app).post(`/api/me/job-applications/${id}/test/start`).set("Authorization", `Bearer ${token}`).send({ consent: true, adult: true });
+    expect(started.status).toBe(200);
+    await setWindow(new Date(Date.now() - 3 * H).toISOString(), new Date(Date.now() - H).toISOString());
+    const resumed = await request(app).post(`/api/me/job-applications/${id}/test/start`).set("Authorization", `Bearer ${token}`).send({ sessionId: started.body.sessionId });
+    expect(resumed.status).toBe(200);
+    expect(resumed.body.attempt._id).toBe(started.body.attempt._id);
+  });
+
+  it("can't be started once the window has closed", async () => {
+    await setWindow(new Date(Date.now() - 50 * H).toISOString(), new Date(Date.now() - H).toISOString());
+    await upload(csv([HEADER, "Late Comer,window2@example.com,,WindowPass2,Windowed Role,,,"]), { commit: true });
+    const token = await loginAs("window2@example.com", "WindowPass2");
+    const app2 = await prisma.jobApplication.findFirst({ where: { user: { email: "window2@example.com" } } });
+    const late = await request(app).post(`/api/me/job-applications/${app2.id}/test/start`).set("Authorization", `Bearer ${token}`).send({ consent: true, adult: true });
+    expect(late.status).toBe(400);
+    expect(late.body.code).toBe("TEST_CLOSED");
+    // Clearing the window opens it again (any time).
+    await setWindow(null, null);
+    const now = await request(app).post(`/api/me/job-applications/${app2.id}/test/start`).set("Authorization", `Bearer ${token}`).send({ consent: true, adult: true });
+    expect(now.status).toBe(200);
   });
 });

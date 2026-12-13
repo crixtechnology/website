@@ -45,7 +45,7 @@ describe("dashboard: ready aptitude test", () => {
   it("shows the student's ready test on My Programs with a start button", async () => {
     api.getMyJobApplications.mockResolvedValue({ ok: true, applications: [app(), app({ _id: "a2", status: "awaiting_access", opening: { title: "Data Science" } })] });
     await render();
-    expect(container.textContent).toContain("Your aptitude test is ready");
+    expect(container.textContent).toContain("Your aptitude test");
     expect(container.textContent).toContain("MERN Stack Aptitude");
     expect(container.textContent).toContain("40 questions · 45 minutes");
     expect(container.textContent).not.toContain("Data Science");

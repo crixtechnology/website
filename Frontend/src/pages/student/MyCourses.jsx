@@ -8,7 +8,7 @@ import WalletCard from "../../components/WalletCard.jsx";
 import ReferEarnCard from "../../components/ReferEarnCard.jsx";
 import { ApplyTab, ApplicationsTab, NotificationsTab, useNotifications, useMyJobApplications } from "../../components/CareersDashboard.jsx";
 import SectionTabs, { SectionPanel } from "../../components/SectionTabs.jsx";
-import { takeRememberedRole } from "../../data/careers.js";
+import { takeRememberedRole, testWindow } from "../../data/careers.js";
 import { usePageMeta, programTitle } from "../../hooks/usePageMeta.js";
 import { useNoIndex } from "../../hooks/useNoIndex.js";
 import { downloadReceiptPdf } from "../../utils/receiptPdfLazy.js";
@@ -47,7 +47,9 @@ export default function MyCourses() {
   // Tests an admin has opened for this student (e.g. their internship domain's
   // aptitude test, given when they were imported): shown first on My Programs too.
   const { applications: jobApplications } = useMyJobApplications(isLoggedIn && !isAdmin);
-  const readyTests = jobApplications.filter((a) => a.status === "test_pending");
+  // Shown from the moment access is given, even before the test's window opens
+  // (with when it does); not once its window has closed unstarted.
+  const readyTests = jobApplications.filter((a) => a.status === "test_pending" && (a.attempt || testWindow(a.opening?.test).state !== "closed"));
   const [enrollments, setEnrollments] = useState([]);
   const [loading, setLoading] = useState(true);
   // Per-enrollment id -> "loading" | "error", while its receipt PDF is
@@ -158,20 +160,26 @@ export default function MyCourses() {
         {(isAdmin || tab === "courses") && (<>
         {!isAdmin && readyTests.length > 0 && (
           <div className="admin-form" style={{ marginBottom: 28 }}>
-            <h2 style={{ margin: "0 0 6px", fontSize: "1.2rem" }}>Your aptitude test{readyTests.length === 1 ? " is" : "s are"} ready</h2>
+            <h2 style={{ margin: "0 0 6px", fontSize: "1.2rem" }}>Your aptitude test{readyTests.length === 1 ? "" : "s"}</h2>
             <p className="form-note" style={{ margin: "0 0 14px" }}>Take it on a laptop or desktop with a webcam. Once started, the timer keeps running.</p>
             <div className="admin-list">
-              {readyTests.map((a) => (
-                <div className="admin-row" key={a._id}>
-                  <div className="admin-row-main">
-                    <b>{a.opening?.title || "Aptitude test"}</b>
-                    {a.opening?.test && (
-                      <span className="admin-row-meta">{a.opening.test.questions} questions · {a.opening.test.durationMinutes} minutes</span>
-                    )}
+              {readyTests.map((a) => {
+                const win = a.attempt ? null : testWindow(a.opening?.test);
+                return (
+                  <div className="admin-row" key={a._id}>
+                    <div className="admin-row-main">
+                      <b>{a.opening?.title || "Aptitude test"}</b>
+                      {a.opening?.test && (
+                        <span className="admin-row-meta">{a.opening.test.questions} questions · {a.opening.test.durationMinutes} minutes</span>
+                      )}
+                      {win && win.text && <span className="admin-row-meta">{win.text}</span>}
+                    </div>
+                    {!win || win.state === "open"
+                      ? <Link className="btn btn-solid" to={`/test/${a._id}`}>{a.attempt ? "Resume test →" : "Start test →"}</Link>
+                      : <button type="button" className="btn btn-ghost" disabled>Not open yet</button>}
                   </div>
-                  <Link className="btn btn-solid" to={`/test/${a._id}`}>{a.attempt ? "Resume test →" : "Start test →"}</Link>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         )}

@@ -111,6 +111,17 @@ function openingData(body) {
     if (!number(b.cutoffScore, 0, 100000)) return { error: "The cut-off score must be 0 or more." };
     data.cutoffScore = b.cutoffScore;
   }
+  // When the test can be started: an ISO date-time, or null / "" for no limit.
+  for (const [key, field, label] of [["testOpensAt", "testOpensAt", "opens"], ["testClosesAt", "testClosesAt", "closes"]]) {
+    if (b[key] === undefined) continue;
+    if (b[key] === null || b[key] === "") { data[field] = null; continue; }
+    const when = typeof b[key] === "string" ? new Date(b[key]) : null;
+    if (!when || Number.isNaN(when.getTime())) return { error: `Enter when the test ${label} as a date and time.` };
+    data[field] = when;
+  }
+  if (data.testOpensAt && data.testClosesAt && data.testClosesAt <= data.testOpensAt) {
+    return { error: "The test must close after it opens." };
+  }
   return { data };
 }
 

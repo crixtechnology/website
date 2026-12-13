@@ -71,6 +71,21 @@ export const formatIST = (iso, withTime = true) =>
       }) + (withTime ? " IST" : "")
     : "";
 
+// A test's start window (test.opensAt / test.closesAt from the server; either
+// may be null): whether it can be started at `now`, and a line saying when.
+//   { state: "open" | "not_yet" | "closed", text: "Opens 15 Dec 2026, 12:00 am IST · closes …" }
+// The server decides for real when Start is pressed; this is for showing it.
+export function testWindow(test, now = Date.now()) {
+  const opensAt = test && test.opensAt ? new Date(test.opensAt).getTime() : null;
+  const closesAt = test && test.closesAt ? new Date(test.closesAt).getTime() : null;
+  const state = opensAt && now < opensAt ? "not_yet" : closesAt && now >= closesAt ? "closed" : "open";
+  let text = "";
+  if (state === "not_yet") text = `Opens ${formatIST(test.opensAt)}${closesAt ? ` · closes ${formatIST(test.closesAt)}` : ""}`;
+  else if (state === "closed") text = `Closed ${formatIST(test.closesAt)}`;
+  else if (closesAt) text = `Open now · start it before ${formatIST(test.closesAt)}`;
+  return { state, text };
+}
+
 // The aptitude test's rules, as the test page lists them before Start. `rules`
 // comes from the server for one application (violation limit, webcam
 // interval); without it (the Careers page) the wording stays general.
