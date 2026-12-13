@@ -101,16 +101,18 @@ describe("POST /api/admin/students/import", () => {
       "Noma Tch,noma.check@example.com,,NomaPass9,Cloud Computing,,,",
       "Temp User,temp@mailinator.com,,TempPass9,MERN Stack,,,",
       "Admin Clash,admin@test.com,,Whatever99,MERN Stack,,,",
+      "Typo Mail,typo.check@gmai.com,,TypoPass9,MERN Stack,,,",
     ]));
     expect(res.status).toBe(200);
     expect(res.body.committed).toBe(false);
-    expect(res.body.summary).toMatchObject({ rows: 7, ready: 3, withProblems: 4, newAccounts: 3, existingAccounts: 0 });
+    expect(res.body.summary).toMatchObject({ rows: 8, ready: 3, withProblems: 5, newAccounts: 3, existingAccounts: 0 });
     const byRow = Object.fromEntries(res.body.rows.map((r) => [r.row, r]));
     expect(byRow[3].errors.join(" ")).toMatch(/Email isn't a valid address/);
     expect(byRow[3].errors.join(" ")).toMatch(/at least 8 characters/);
     expect(byRow[4].errors).toEqual(["Same email as row 2"]);
     expect(byRow[7].errors.join(" ")).toMatch(/disposable/);
     expect(byRow[8].errors).toEqual(["This email belongs to an admin account"]);
+    expect(byRow[9].errors).toEqual(["Email looks like a typo — did you mean typo.check@gmail.com?"]);
     // No password ever goes back to the browser.
     expect(JSON.stringify(res.body)).not.toMatch(/Riya@2026/);
 
@@ -226,6 +228,45 @@ describe("POST /api/admin/students/import", () => {
     expect(omar.phone).toBe("+91 9876543212");
     expect(await bcrypt.compare("OmarPass1", omar.passwordHash)).toBe(true);
   }, 90000); // loading exceljs into jest's module registry is slow the first time
+});
+
+describe("Google Form exports", () => {
+  const FORM = "Timestamp,Score,Full Name,Mobile Number,Email Address,College Name,City / State,Course / Stream,Current Semester,Internship Domain(s) you are applying for,1. Logical: Find the next number,Join our WhatsApp Community,Password";
+  const formRow = (name, email, phone, domains, sem, password) =>
+    `Mon Nov 30 2026,12,${name},${phone},${email},Some College,Ahmedabad,BCA,${sem},"${domains}",42,I have joined,${password}`;
+
+  it("finds the form's columns and gives one test per chosen domain, in slices", async () => {
+    const file = csv([
+      FORM,
+      formRow("Form One", "form1@example.com", "9300000001", "MERN Stack, Data Science", "Semester 6", "FormOne@01"),
+      formRow("Form Two", "form2@example.com", "9300000002", "Data Science", "7th sem", "FormTwo@02"),
+      formRow("Form Three", "form3@example.com", "9300000003", "MERN Stack, Cloud Computing", "2nd year", "FormThree@3"),
+    ]);
+    const checked = await upload(file);
+    expect(checked.status).toBe(200);
+    expect(checked.body.summary).toMatchObject({ rows: 3, ready: 3, withTest: 3, tests: 4 });
+    expect(Object.fromEntries(checked.body.domains.map((d) => [d.label, d.count]))).toEqual({ "MERN Stack": 2, "Data Science": 2, "Cloud Computing": 1 });
+
+    const first = await upload(file, { commit: true, from: 0, to: 2 });
+    expect(first.body.rows.map((r) => r.email)).toEqual(["form1@example.com", "form2@example.com"]);
+    expect(first.body.summary).toMatchObject({ created: 2, testsGiven: 3 });
+    expect(first.body.rows[0].tests.map((t) => t.role).sort()).toEqual(["Data Science", "MERN Stack Aptitude"]);
+    const second = await upload(file, { commit: true, from: 2, to: 4 });
+    expect(second.body.rows.map((r) => r.email)).toEqual(["form3@example.com"]);
+    expect(second.body.summary).toMatchObject({ created: 1, testsGiven: 1 });
+
+    const one = await prisma.user.findUnique({ where: { email: "form1@example.com" }, include: { jobApplications: true } });
+    expect(one).toMatchObject({ name: "Form One", phone: "+91 9300000001", course: "BCA", semester: "6", internshipDomain: "MERN Stack, Data Science" });
+    expect(one.jobApplications.map((a) => a.openingId).sort()).toEqual([mern._id, dataScience._id].sort());
+    const three = await prisma.user.findUnique({ where: { email: "form3@example.com" }, include: { jobApplications: true } });
+    expect(three.semester).toBe(""); // "2nd year" isn't a semester
+    expect(three.jobApplications.map((a) => a.openingId)).toEqual([mern._id]);
+
+    // Uploading the same file again adds nothing twice.
+    const again = await upload(file, { commit: true });
+    expect(again.body.summary).toMatchObject({ created: 0, updated: 3, testsGiven: 4 });
+    expect(await prisma.jobApplication.count({ where: { user: { email: { startsWith: "form" } } } })).toBe(4);
+  });
 });
 
 describe("mobile numbers", () => {
