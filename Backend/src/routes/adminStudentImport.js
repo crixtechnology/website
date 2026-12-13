@@ -144,17 +144,33 @@ function normalizeSemester(raw) {
   return n ? String(Number(n[0])) : text;
 }
 
-// Which role a domain from the sheet points at: the one whose title, address
-// (slug) or group is that domain, or failing that the one role whose title or
-// group contains it ("MERN" -> "MERN Stack Aptitude"). Ambiguous: no match,
-// the admin picks.
-function matchOpening(key, openings) {
+// Which role a domain from the sheet points at, trying in turn (the first
+// test that picks out exactly one role wins; two or more is ambiguous, and
+// the admin picks):
+//   1. the role whose title, address (slug) or group is the domain;
+//   2. the role whose title or group contains it ("MERN" -> "MERN Stack Aptitude");
+//   3. the role whose title has every word of the domain, in any order —
+//      "Data Scientist / Analyst" -> "Data Scientist / Data Analyst Intern",
+//      "Frontend Developer (React.js)" -> "Frontend Developer Intern (React.js)".
+const words = (v) => String(v || "").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+
+function matchOpening(label, openings) {
+  const key = norm(label);
   if (!key) return null;
-  const exact = openings.filter((o) => norm(o.title) === key || norm(o.slug) === key || (o.group && norm(o.group) === key));
-  if (exact.length === 1) return exact[0];
-  if (exact.length > 1) return null;
-  const partial = openings.filter((o) => norm(o.title).includes(key) || (o.group && norm(o.group).includes(key)));
-  return partial.length === 1 ? partial[0] : null;
+  const tests = [
+    (o) => norm(o.title) === key || norm(o.slug) === key || (o.group && norm(o.group) === key),
+    (o) => norm(o.title).includes(key) || (o.group && norm(o.group).includes(key)),
+    (o) => {
+      const have = new Set([...words(o.title), ...words(o.group)]);
+      return words(label).every((w) => have.has(w));
+    },
+  ];
+  for (const test of tests) {
+    const found = openings.filter(test);
+    if (found.length === 1) return found[0];
+    if (found.length > 1) return null;
+  }
+  return null;
 }
 
 function parseOptions(raw) {
@@ -285,7 +301,7 @@ async function analyse(rows, options) {
   // Each domain's role: the admin's choice when they made one, else the best match.
   for (const d of domains.values()) {
     const chosen = Object.prototype.hasOwnProperty.call(options.domains, d.key);
-    const opening = chosen ? (options.domains[d.key] ? openingById.get(options.domains[d.key]) : null) : matchOpening(d.key, openings);
+    const opening = chosen ? (options.domains[d.key] ? openingById.get(options.domains[d.key]) : null) : matchOpening(d.label, openings);
     d.openingId = opening ? opening.id : "";
     d.openingTitle = opening ? opening.title : "";
     d.auto = !chosen;

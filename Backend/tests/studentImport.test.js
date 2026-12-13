@@ -71,6 +71,25 @@ describe("helpers", () => {
     expect(normalizePhone("+919876543210")).toBe("+91 9876543210");
     expect(normalizePhone("")).toBe("");
   });
+  it("matches the form's domains to the free-internship roles by their words", () => {
+    const { matchOpening } = helpers();
+    const role = (title, extra = {}) => ({ id: title, title, slug: title.toLowerCase().replace(/[^a-z0-9]+/g, "-"), group: "", ...extra });
+    const roles = ["Frontend Developer Intern (React.js)", "Python Developer Intern", "MERN Stack Developer Intern", "AI/ML Developer Intern", "Data Scientist / Data Analyst Intern"].map((t) => role(t));
+    const pick = (label, list = roles) => (matchOpening(label, list) || {}).title;
+    expect(pick("AI/ML Developer")).toBe("AI/ML Developer Intern");
+    expect(pick("Python Developer")).toBe("Python Developer Intern");
+    expect(pick("MERN Stack Developer")).toBe("MERN Stack Developer Intern");
+    expect(pick("Frontend Developer (React.js)")).toBe("Frontend Developer Intern (React.js)");
+    expect(pick("Data Scientist / Analyst")).toBe("Data Scientist / Data Analyst Intern");
+    // Too vague, or nothing like it: no guess — the admin picks.
+    expect(pick("Developer")).toBeUndefined();
+    expect(pick("Cloud Computing")).toBeUndefined();
+    // An exact title still beats a looser word match.
+    expect(pick("Python Developer", [...roles, role("Python Developer")])).toBe("Python Developer");
+    // The same role in two durations is ambiguous.
+    expect(pick("Python Developer", [...roles, role("Python Developer Intern (6 months)")])).toBeUndefined();
+  });
+
   it("reads semesters loosely", () => {
     const { normalizeSemester } = helpers();
     expect(normalizeSemester("6th")).toBe("6");
