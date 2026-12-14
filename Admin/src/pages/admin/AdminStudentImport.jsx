@@ -84,13 +84,15 @@ export default function AdminStudentImport() {
   );
   const unmatched = check ? (check.domains || []).filter((d) => !domainChoice[d.key]) : [];
   const problemRows = check ? check.rows.filter((r) => r.errors.length) : [];
+  // Existing accounts whose name or mobile differ from the sheet: test given anyway.
+  const noteRows = check ? check.rows.filter((r) => r.note && !r.errors.length) : [];
 
   const runImport = async () => {
     if (!file || busy || !ready) return;
     const lines = [
       `Import ${ready} student${ready === 1 ? "" : "s"}?`,
       check.summary.newAccounts ? `• ${check.summary.newAccounts} new account${check.summary.newAccounts === 1 ? "" : "s"} will be created with the passwords in the sheet.` : "",
-      check.summary.existingAccounts ? `• ${check.summary.existingAccounts} already ha${check.summary.existingAccounts === 1 ? "s an account" : "ve accounts"} with the same name, email and mobile: no new account or password — they just get their domain's test.` : "",
+      check.summary.existingAccounts ? `• ${check.summary.existingAccounts} already ha${check.summary.existingAccounts === 1 ? "s an account" : "ve accounts"} (found by email): no new account or password, the account isn't changed — they just get their domain's test.` : "",
       withTest ? `• ${withTest} aptitude test${withTest === 1 ? "" : "s"} will be given — one per student, for the first domain they chose${grantNow ? " — open now, and each student is emailed" : ", locked until you give access in Job applicants"}.` : "",
       problemRows.length ? `• ${problemRows.length} row${problemRows.length === 1 ? "" : "s"} with problems will be skipped.` : "",
     ].filter(Boolean);
@@ -169,6 +171,7 @@ export default function AdminStudentImport() {
                       {r.otherDomains && r.otherDomains.length > 0 ? ` (also chose ${r.otherDomains.join(", ")} — not used)` : ""}
                     </span>
                     {r.errors.length > 0 && <span className="form-error" style={{ margin: 0 }}>{r.errors.join(" · ")}</span>}
+                    {r.note && !r.errors.length && <span className="admin-row-meta">{r.note}</span>}
                   </div>
                   <div className="admin-row-main" style={{ textAlign: "right" }}>
                     <span>{r.status === "created" ? "Account created" : r.status === "updated" ? "Existing account" : "Skipped"}</span>
@@ -189,8 +192,8 @@ export default function AdminStudentImport() {
             <h3 style={{ margin: "0 0 10px" }}>1. Choose the file</h3>
             <p className="form-note" style={{ margin: "0 0 8px" }}>
               First row: <b>name, email, mobile, password, domain</b>. Optional: college, course, department, semester, passing year.
-              Passwords need 8–72 characters. A student who already has an account isn't given a new one or a new password: the sheet's name and
-              mobile must match that account (case, spaces and word order don't matter), and then they only get their domain's tests — if either differs, the row is skipped and both versions are shown. Students log in with their email or their mobile number, so each number must be on one account only.
+              Passwords need 8–72 characters. A student whose email already has an account isn't given a new one or a new password, and the account
+              isn't changed — they just get their domain's test, even if the account's name or mobile differ from the sheet (those are listed for you). Students log in with their email or their mobile number, so each number must be on one account only.
               A 10-digit mobile number is taken as Indian (+91). Up to 1000 students per file.
               A domain cell can list several domains separated by commas (as a Google Form exports them) — only the first one counts: the student gets
               that domain's test and no other.
@@ -220,7 +223,7 @@ export default function AdminStudentImport() {
               <div className="ref-stats ref-stats--admin" style={{ marginBottom: 6 }}>
                 <div className="ref-stat"><b>{check.summary.rows}</b><span>rows in the file</span></div>
                 <div className="ref-stat"><b>{check.summary.newAccounts}</b><span>new accounts</span></div>
-                <div className="ref-stat"><b>{check.summary.existingAccounts}</b><span>existing accounts, details match</span></div>
+                <div className="ref-stat"><b>{check.summary.existingAccounts}</b><span>already have an account</span></div>
                 <div className="ref-stat"><b>{withTest}</b><span>tests to give</span></div>
                 {check.summary.moreThanOneDomain > 0 && (
                   <div className="ref-stat"><b>{check.summary.moreThanOneDomain}</b><span>chose several domains — first one used</span></div>
@@ -229,9 +232,19 @@ export default function AdminStudentImport() {
               </div>
               {check.summary.existingAccounts > 0 && (
                 <p className="form-note" style={{ margin: "8px 0 0" }}>
-                  These students already have an account, and its name, email and mobile match the sheet: no new account or password is made —
-                  they just get their domain's tests.
+                  These students already have an account (found by their email): no new account or password is made and the account isn't
+                  changed — they just get their domain's test.
                 </p>
+              )}
+              {noteRows.length > 0 && (
+                <details style={{ marginTop: 10 }}>
+                  <summary className="form-note" style={{ cursor: "pointer" }}>
+                    {noteRows.length} existing account{noteRows.length === 1 ? " has" : "s have"} a different name or mobile from the sheet — they still get their test
+                  </summary>
+                  <ul className="dash-list">
+                    {noteRows.map((r) => <li key={r.row}>Row {r.row} ({r.email}): {r.note}</li>)}
+                  </ul>
+                </details>
               )}
             </div>
 
