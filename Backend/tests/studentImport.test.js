@@ -203,8 +203,9 @@ describe("POST /api/admin/students/import", () => {
     const existing = await prisma.user.findUnique({ where: { email: "existing@example.com" }, include: { jobApplications: true } });
     // The account itself is untouched: same password, name, phone, education.
     expect(await bcrypt.compare("TheirOwnPass", existing.passwordHash)).toBe(true);
-    expect(existing).toMatchObject({ name: "Devendra Vinod Patil", phone: "+91 9033000000", college: "", mustChangePassword: false, internshipDomain: "MERN Stack, Data Science" });
-    expect(existing.jobApplications.map((a) => a.openingId).sort()).toEqual([mern._id, dataScience._id].sort());
+    expect(existing).toMatchObject({ name: "Devendra Vinod Patil", phone: "+91 9033000000", college: "", mustChangePassword: false, internshipDomain: "MERN Stack" });
+    // Two domains ticked: only the first one's test.
+    expect(existing.jobApplications.map((a) => a.openingId)).toEqual([mern._id]);
     expect(existing.jobApplications.every((a) => a.status === "test_pending")).toBe(true);
 
     const riya = await prisma.user.findUnique({ where: { email: "riya@example.com" }, include: { jobApplications: true } });
@@ -283,37 +284,40 @@ describe("Google Form exports", () => {
   const formRow = (name, email, phone, domains, sem, password) =>
     `Mon Nov 30 2026,12,${name},${phone},${email},Some College,Ahmedabad,BCA,${sem},"${domains}",42,I have joined,${password}`;
 
-  it("finds the form's columns and gives one test per chosen domain, in slices", async () => {
+  it("finds the form's columns and gives each student the test of the first domain they chose, in slices", async () => {
     const file = csv([
       FORM,
       formRow("Form One", "form1@example.com", "9300000001", "MERN Stack, Data Science", "Semester 6", "FormOne@01"),
       formRow("Form Two", "form2@example.com", "9300000002", "Data Science", "7th sem", "FormTwo@02"),
-      formRow("Form Three", "form3@example.com", "9300000003", "MERN Stack, Cloud Computing", "2nd year", "FormThree@3"),
+      // The first domain has no role, so no test — the second isn't used instead.
+      formRow("Form Three", "form3@example.com", "9300000003", "Cloud Computing, MERN Stack", "2nd year", "FormThree@3"),
     ]);
     const checked = await upload(file);
     expect(checked.status).toBe(200);
-    expect(checked.body.summary).toMatchObject({ rows: 3, ready: 3, withTest: 3, tests: 4 });
-    expect(Object.fromEntries(checked.body.domains.map((d) => [d.label, d.count]))).toEqual({ "MERN Stack": 2, "Data Science": 2, "Cloud Computing": 1 });
+    expect(checked.body.summary).toMatchObject({ rows: 3, ready: 3, withTest: 2, tests: 2, moreThanOneDomain: 2 });
+    expect(Object.fromEntries(checked.body.domains.map((d) => [d.label, d.count]))).toEqual({ "MERN Stack": 1, "Data Science": 1, "Cloud Computing": 1 });
+    expect(checked.body.rows[0]).toMatchObject({ domain: "MERN Stack", domains: ["MERN Stack"], otherDomains: ["Data Science"] });
 
     const first = await upload(file, { commit: true, from: 0, to: 2 });
     expect(first.body.rows.map((r) => r.email)).toEqual(["form1@example.com", "form2@example.com"]);
-    expect(first.body.summary).toMatchObject({ created: 2, testsGiven: 3 });
-    expect(first.body.rows[0].tests.map((t) => t.role).sort()).toEqual(["Data Science", "MERN Stack Aptitude"]);
+    expect(first.body.summary).toMatchObject({ created: 2, testsGiven: 2 });
+    expect(first.body.rows[0].tests.map((t) => t.role)).toEqual(["MERN Stack Aptitude"]);
     const second = await upload(file, { commit: true, from: 2, to: 4 });
     expect(second.body.rows.map((r) => r.email)).toEqual(["form3@example.com"]);
-    expect(second.body.summary).toMatchObject({ created: 1, testsGiven: 1 });
+    expect(second.body.summary).toMatchObject({ created: 1, testsGiven: 0 });
 
     const one = await prisma.user.findUnique({ where: { email: "form1@example.com" }, include: { jobApplications: true } });
-    expect(one).toMatchObject({ name: "Form One", phone: "+91 9300000001", course: "BCA", semester: "6", internshipDomain: "MERN Stack, Data Science" });
-    expect(one.jobApplications.map((a) => a.openingId).sort()).toEqual([mern._id, dataScience._id].sort());
+    expect(one).toMatchObject({ name: "Form One", phone: "+91 9300000001", course: "BCA", semester: "6", internshipDomain: "MERN Stack" });
+    expect(one.jobApplications.map((a) => a.openingId)).toEqual([mern._id]);
     const three = await prisma.user.findUnique({ where: { email: "form3@example.com" }, include: { jobApplications: true } });
     expect(three.semester).toBe(""); // "2nd year" isn't a semester
-    expect(three.jobApplications.map((a) => a.openingId)).toEqual([mern._id]);
+    expect(three.internshipDomain).toBe("Cloud Computing");
+    expect(three.jobApplications).toHaveLength(0);
 
     // Uploading the same file again adds nothing twice.
     const again = await upload(file, { commit: true });
-    expect(again.body.summary).toMatchObject({ created: 0, updated: 3, testsGiven: 4 });
-    expect(await prisma.jobApplication.count({ where: { user: { email: { startsWith: "form" } } } })).toBe(4);
+    expect(again.body.summary).toMatchObject({ created: 0, updated: 3, testsGiven: 2 });
+    expect(await prisma.jobApplication.count({ where: { user: { email: { startsWith: "form" } } } })).toBe(2);
   });
 });
 
