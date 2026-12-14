@@ -113,8 +113,8 @@ export const careersRulesDocument = (terms, { role = "", rules = null } = {}) =>
   const bullets = (items) => items.map((x) => `• ${x}`).join("\n");
   const facts = rules
     ? [
+        // Marks are the admin's: neither the marking nor the score is shown to candidates.
         `${rules.questions} multiple-choice questions in ${rules.durationMinutes} minutes.`,
-        `${rules.marksPerQuestion} mark${rules.marksPerQuestion === 1 ? "" : "s"} for each correct answer, nothing taken off for a wrong answer; an unanswered question scores 0.`,
       ]
     : [];
   return {

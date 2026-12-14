@@ -314,7 +314,8 @@ describe("job openings", () => {
     expect(slugs).toContain(o.slug);
     expect(slugs).not.toContain(closed.slug);
     const shown = res.body.openings.find((x) => x.slug === o.slug);
-    expect(shown.test).toEqual({ durationMinutes: 30, questions: 10, marksPerQuestion: 1, opensAt: null, closesAt: null });
+    // No marking: marks per question and the cut-off are the admin's alone.
+    expect(shown.test).toEqual({ durationMinutes: 30, questions: 10, opensAt: null, closesAt: null });
     expect(res.body.terms).toMatchObject({ creditExpiryMonths: 12 });
     // Applying is free: no fee is quoted anywhere.
     expect(res.body.terms.testFee).toBeUndefined();
@@ -536,6 +537,9 @@ describe("the test engine", () => {
 
     const info = await authed(request(app).get(`/api/me/job-applications/${applicationId}/test`), s.token);
     expect(info.body).toMatchObject({ state: "ready", rules: { durationMinutes: 30, questions: 10, violationLimit: 3 } });
+    // The candidate never learns the marking, nor (below) their score.
+    expect(info.body.rules).not.toHaveProperty("marksPerQuestion");
+    expect(JSON.stringify(info.body)).not.toMatch(/marksPerQuestion|cutoff/i);
 
     expect((await start(s, applicationId, {})).status).toBe(400);
     expect((await start(s, applicationId, { consent: "true" })).status).toBe(400);
@@ -546,8 +550,9 @@ describe("the test engine", () => {
     expect(t.questions).toHaveLength(10);
     expect(t.questions.filter((q) => q.category === "frontend")).toHaveLength(4);
     expect(t.sessionId).toEqual(expect.any(String));
-    // Nothing that reaches the browser says which option is right.
+    // Nothing that reaches the browser says which option is right, nor how it's marked.
     expect(JSON.stringify(res.body)).not.toMatch(/correct/i);
+    expect(JSON.stringify(res.body)).not.toMatch(/marksPerQuestion|cutoff|score/i);
     for (const q of t.questions) {
       expect(Object.keys(q).sort()).toEqual(["category", "categoryLabel", "id", "options", "text"]);
       expect([...q.options].sort()).toEqual(["right", "wrong one", "wrong three", "wrong two"]);

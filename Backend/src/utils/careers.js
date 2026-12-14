@@ -123,10 +123,11 @@ function shapeOpening(o, { admin = false } = {}) {
     test: {
       durationMinutes: o.durationMinutes,
       questions: Object.values(counts).reduce((a, b) => a + b, 0),
-      marksPerQuestion: o.marksPerQuestion,
       opensAt: o.testOpensAt || null,
       closesAt: o.testClosesAt || null,
-      ...(admin ? { questionCounts: counts, cutoffScore: o.cutoffScore } : {}),
+      // The marking (marks per question, cut-off) is the admin's: candidates
+      // and the public see only how many questions and how long.
+      ...(admin ? { marksPerQuestion: o.marksPerQuestion, questionCounts: counts, cutoffScore: o.cutoffScore } : {}),
     },
   };
 }
