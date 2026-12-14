@@ -584,8 +584,6 @@ function TestLobby({ info, camera, onEnableCamera, onStart, starting, error }) {
         <dl className="course-facts">
           <div><dt>Questions</dt><dd>{rules.questions}</dd></div>
           <div><dt>Time</dt><dd>{rules.durationMinutes} min</dd></div>
-          <div><dt>Each correct</dt><dd>+{rules.marksPerQuestion}</dd></div>
-          <div><dt>Each wrong</dt><dd>0</dd></div>
         </dl>
 
         <section className="course-block">

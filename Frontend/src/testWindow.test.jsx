@@ -85,6 +85,8 @@ describe("test page", () => {
     await act(async () => { container.querySelector('input[type="checkbox"]').click(); });
     expect(container.textContent).toContain("This test opens at 15 Dec 2026, 12:00 am IST and can be started until 17 Dec 2026, 12:00 am IST");
     expect(start().disabled).toBe(true);
+    // Questions and time only: the marking is the admin's.
+    expect(container.textContent).not.toMatch(/Each correct|Each wrong|mark for each/);
 
     await act(async () => { jest.advanceTimersByTime(30 * 1000); });
     expect(container.textContent).not.toContain("This test opens at");
