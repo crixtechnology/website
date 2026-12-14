@@ -8,7 +8,8 @@
 // and cut-off). The student gets a test entry for each domain they chose and
 // nothing else, shown on their dashboard, so a "MERN Stack" student sees only
 // the MERN Stack test. A cell may list several domains, comma-separated (how a
-// Google Form's checkboxes export): that student gets each of those tests. A
+// Google Form's checkboxes export): only the FIRST one counts — the student
+// gets that domain's test and no other (the rest are reported, not used). A
 // role can stay "closed" so it is never listed on the public careers page and
 // is only reached this way.
 //
@@ -49,7 +50,7 @@ const MAX_IMPORT_BYTES = 4 * 1024 * 1024;
 // server's time limit however long the sheet is.
 const MAX_IMPORT_ROWS = 1000;
 const MAX_DOMAIN_LENGTH = 100;
-// users.internshipDomain holds every domain a student chose, comma-separated.
+// users.internshipDomain holds the student's domain: the first one they ticked.
 const MAX_DOMAINS_LENGTH = 255;
 // A student's application for a role that ended without an offer; a new one can be started.
 const CLOSED_STATUSES = ["not_shortlisted", "rejected"];
@@ -105,7 +106,8 @@ function columnsOf(header) {
 }
 
 // One cell can hold several domains — a form's checkboxes come out as
-// "Python Developer, Data Scientist / Analyst". Each becomes its own test.
+// "Python Developer, Data Scientist / Analyst" — split here in their order.
+// Only the first is used (see the row building in analyse()).
 function splitDomains(text) {
   const seen = new Set();
   const out = [];
@@ -265,7 +267,12 @@ async function analyse(rows, options) {
       email: cell(r, "email").toLowerCase(),
       phone: normalizePhone(cell(r, "phone")),
       password: cols.password === undefined ? "" : String(r[cols.password] ?? ""),
-      domains: splitDomains(cell(r, "domain")),
+      // Several domains ticked: the first one listed is the student's domain;
+      // the others are kept only to tell the admin they were left out.
+      ...(() => {
+        const chosen = splitDomains(cell(r, "domain"));
+        return { domains: chosen.slice(0, 1), otherDomains: chosen.slice(1).map((d) => d.label) };
+      })(),
       problems: [],
     };
     s.domain = s.domains.map((d) => d.label).join(", ");
@@ -354,6 +361,8 @@ function rowView(s, extra = {}) {
     phone: s.phone,
     domain: s.domain,
     domains: s.domains.map((d) => d.label),
+    // Domains also ticked in the sheet but not used (only the first counts).
+    otherDomains: s.otherDomains,
     account: s.existing ? "existing" : "new",
     errors: s.problems,
     ...extra,
@@ -473,6 +482,8 @@ router.post(
           existingAccounts: ready.filter((s) => s.existing).length,
           withTest: ready.filter((s) => s.openingIds.length).length,
           tests: ready.reduce((n, s) => n + s.openingIds.length, 0),
+          // Students who ticked more than one domain: they get the first one only.
+          moreThanOneDomain: ready.filter((s) => s.otherDomains.length).length,
           ...(options.commit
             ? {
                 created: results.filter((r) => r.status === "created").length,

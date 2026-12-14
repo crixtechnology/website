@@ -77,7 +77,7 @@ export default function AdminStudentImport() {
 
   const openings = check ? check.openings || [] : [];
   const ready = check ? check.summary.ready : 0;
-  // Tests to be given: one per student per domain that has a role.
+  // Tests to be given: one per student whose (first) domain has a role.
   const withTest = useMemo(
     () => (check ? (check.domains || []).reduce((sum, d) => sum + (domainChoice[d.key] ? d.count : 0), 0) : 0),
     [check, domainChoice],
@@ -90,8 +90,8 @@ export default function AdminStudentImport() {
     const lines = [
       `Import ${ready} student${ready === 1 ? "" : "s"}?`,
       check.summary.newAccounts ? `• ${check.summary.newAccounts} new account${check.summary.newAccounts === 1 ? "" : "s"} will be created with the passwords in the sheet.` : "",
-      check.summary.existingAccounts ? `• ${check.summary.existingAccounts} already ha${check.summary.existingAccounts === 1 ? "s an account" : "ve accounts"} with the same name, email and mobile: no new account or password — they just get their domain's tests.` : "",
-      withTest ? `• ${withTest} aptitude test${withTest === 1 ? "" : "s"} will be given (one per domain each student chose)${grantNow ? " — open now, and each student is emailed" : ", locked until you give access in Job applicants"}.` : "",
+      check.summary.existingAccounts ? `• ${check.summary.existingAccounts} already ha${check.summary.existingAccounts === 1 ? "s an account" : "ve accounts"} with the same name, email and mobile: no new account or password — they just get their domain's test.` : "",
+      withTest ? `• ${withTest} aptitude test${withTest === 1 ? "" : "s"} will be given — one per student, for the first domain they chose${grantNow ? " — open now, and each student is emailed" : ", locked until you give access in Job applicants"}.` : "",
       problemRows.length ? `• ${problemRows.length} row${problemRows.length === 1 ? "" : "s"} with problems will be skipped.` : "",
     ].filter(Boolean);
     if (!window.confirm(lines.join("\n"))) return;
@@ -124,8 +124,8 @@ export default function AdminStudentImport() {
   const reset = () => { setCheck(null); setResult(null); setFile(null); setError(""); };
 
   const downloadReport = () => {
-    const head = ["row", "name", "email", "mobile", "domains", "account", "result", "tests", "problems"];
-    const body = result.rows.map((r) => [r.row, r.name, r.email, r.phone, r.domain, r.account, r.status, testsText(r.tests), r.errors.join("; ")].map(csvCell).join(","));
+    const head = ["row", "name", "email", "mobile", "domain", "other domains chosen (not used)", "account", "result", "test", "problems"];
+    const body = result.rows.map((r) => [r.row, r.name, r.email, r.phone, r.domain, (r.otherDomains || []).join(", "), r.account, r.status, testsText(r.tests), r.errors.join("; ")].map(csvCell).join(","));
     download("crix-student-import-report.csv", [head.join(","), ...body].join("\r\n"));
   };
 
@@ -164,7 +164,10 @@ export default function AdminStudentImport() {
                 <div className="admin-row" key={r.row}>
                   <div className="admin-row-main">
                     <b>{r.name || r.email || `Row ${r.row}`}</b>
-                    <span className="admin-row-meta">Row {r.row} · {r.email}{r.domain ? ` · ${r.domain}` : ""}</span>
+                    <span className="admin-row-meta">
+                      Row {r.row} · {r.email}{r.domain ? ` · ${r.domain}` : ""}
+                      {r.otherDomains && r.otherDomains.length > 0 ? ` (also chose ${r.otherDomains.join(", ")} — not used)` : ""}
+                    </span>
                     {r.errors.length > 0 && <span className="form-error" style={{ margin: 0 }}>{r.errors.join(" · ")}</span>}
                   </div>
                   <div className="admin-row-main" style={{ textAlign: "right" }}>
@@ -189,7 +192,8 @@ export default function AdminStudentImport() {
               Passwords need 8–72 characters. A student who already has an account isn't given a new one or a new password: the sheet's name and
               mobile must match that account (case, spaces and word order don't matter), and then they only get their domain's tests — if either differs, the row is skipped and both versions are shown. Students log in with their email or their mobile number, so each number must be on one account only.
               A 10-digit mobile number is taken as Indian (+91). Up to 1000 students per file.
-              A domain cell can list several domains separated by commas (as a Google Form exports them) — the student gets a test for each.
+              A domain cell can list several domains separated by commas (as a Google Form exports them) — only the first one counts: the student gets
+              that domain's test and no other.
               Google Form exports work as they are: extra columns (timestamp, score, answers) are ignored.
             </p>
             <p className="form-note" style={{ margin: "0 0 14px" }}>
@@ -218,6 +222,9 @@ export default function AdminStudentImport() {
                 <div className="ref-stat"><b>{check.summary.newAccounts}</b><span>new accounts</span></div>
                 <div className="ref-stat"><b>{check.summary.existingAccounts}</b><span>existing accounts, details match</span></div>
                 <div className="ref-stat"><b>{withTest}</b><span>tests to give</span></div>
+                {check.summary.moreThanOneDomain > 0 && (
+                  <div className="ref-stat"><b>{check.summary.moreThanOneDomain}</b><span>chose several domains — first one used</span></div>
+                )}
                 <div className="ref-stat"><b>{check.summary.withProblems}</b><span>rows with problems</span></div>
               </div>
               {check.summary.existingAccounts > 0 && (
