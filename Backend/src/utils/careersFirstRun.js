@@ -1,6 +1,7 @@
 const { prisma } = require("../db");
 const { seedCareers, addQuestions } = require("../scripts/seedCareers");
 const roleBanks = require("../scripts/careerQuestionsRoles");
+const moreBanks = require("../scripts/careerQuestionsMore");
 const { storageStatus } = require("./proctorStorage");
 
 // The starter job roles and question bank, added once, by the server itself, the
@@ -39,7 +40,7 @@ async function seedCareersOnce() {
 }
 
 // The question banks for the free-internship roles (scripts/careerQuestionsRoles.js:
-// frontend, python, web fundamentals, AI/ML, more data-science questions and the
+// frontend, python, AI/ML, more data-science questions and the
 // foundation general sections), added once to a database that already had its
 // starter bank. Runs after seedCareersOnce, so on a brand-new database (which
 // the starter seed already filled with these) it adds nothing. Questions already
@@ -60,7 +61,26 @@ async function addRoleBanksOnce() {
   return { ran: true, addedQuestions };
 }
 
-// What the server runs on start: the first-run seed, then the later additions.
-const careersStartup = () => seedCareersOnce().then(addRoleBanksOnce);
+// More questions for the five domain banks (scripts/careerQuestionsMore.js), so
+// each holds at least 80: added once, the same way as the role banks above —
+// questions already in the bank are skipped, and once this has run, one the
+// admin deletes stays deleted.
+const MORE_BANKS_FLAG = "career_domain_banks_80_added";
 
-module.exports = { seedCareersOnce, addRoleBanksOnce, careersStartup, FLAG, ROLE_BANKS_FLAG };
+async function addMoreBanksOnce() {
+  const done = await prisma.setting.findUnique({ where: { key: MORE_BANKS_FLAG } });
+  if (done) return { ran: false, reason: "already done" };
+  const addedQuestions = await addQuestions(moreBanks);
+  if (addedQuestions) console.log(`[careers] added ${addedQuestions} question(s) to the domain banks.`);
+  await prisma.setting.upsert({
+    where: { key: MORE_BANKS_FLAG },
+    create: { key: MORE_BANKS_FLAG, value: { at: new Date().toISOString(), addedQuestions } },
+    update: {},
+  });
+  return { ran: true, addedQuestions };
+}
+
+// What the server runs on start: the first-run seed, then the later additions.
+const careersStartup = () => seedCareersOnce().then(addRoleBanksOnce).then(addMoreBanksOnce);
+
+module.exports = { seedCareersOnce, addRoleBanksOnce, addMoreBanksOnce, careersStartup, FLAG, ROLE_BANKS_FLAG, MORE_BANKS_FLAG };

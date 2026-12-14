@@ -9,9 +9,17 @@ describe("starter question bank", () => {
   it("has enough questions in every category the test draws from for a varied paper", () => {
     expect(Object.keys(bank).sort()).toEqual(Object.keys(CATEGORIES).sort());
     for (const rows of Object.values(bank)) expect(rows.length).toBeGreaterThanOrEqual(30);
-    // The original banks keep their 50; data science has the added SQL and statistics questions too.
-    for (const c of ["quantitative", "logical", "verbal", "web", "fullstack"]) expect(bank[c]).toHaveLength(50);
-    expect(bank.datascience).toHaveLength(50 + roleBanks.datascience.length);
+    // The general sections keep their 50.
+    for (const c of ["quantitative", "logical", "verbal"]) expect(bank[c]).toHaveLength(50);
+  });
+
+  it("has at least 80 questions in every domain bank, and no web banks", () => {
+    for (const c of ["aiml", "python", "frontend", "fullstack", "datascience"]) expect(bank[c].length).toBeGreaterThanOrEqual(80);
+    expect(TECH_CATEGORIES.sort()).toEqual(["aiml", "datascience", "frontend", "fullstack", "python"]);
+    for (const gone of ["web", "webfundamentals"]) {
+      expect(bank[gone]).toBeUndefined();
+      expect(CATEGORIES[gone]).toBeUndefined();
+    }
   });
 
   it("has a technical bank for every role's techCategory, and a foundation bank for every general section", () => {

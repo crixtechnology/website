@@ -43,7 +43,7 @@ async function student(extra = EDUCATION) {
 
 async function opening(overrides = {}) {
   const res = await asAdmin(request(app).post("/api/admin/job-openings")).send({
-    title: `Free Intern ${++seq}`, summary: "Learn by building.", techCategory: "web",
+    title: `Free Intern ${++seq}`, summary: "Learn by building.", techCategory: "frontend",
     durationMinutes: 20, questionCounts: { quantitative: 1, logical: 1, verbal: 1, technical: 1 },
     audience: "free",
     ...overrides,
@@ -74,7 +74,7 @@ beforeAll(async () => {
   const admin = await prisma.user.create({ data: { name: "Admin", email: "admin-free@test.com", passwordHash: "x", role: "admin" } });
   adminToken = signToken({ sub: admin.id, role: "admin", email: admin.email }, { expiresIn: "1h" });
   const rows = [];
-  for (const category of ["quantitative", "logical", "verbal", "web"]) {
+  for (const category of ["quantitative", "logical", "verbal", "frontend"]) {
     for (let n = 1; n <= 3; n++) rows.push({ category, text: `${category} ${n}`, options: ["right", "wrong"], correctIndex: 0 });
   }
   await prisma.testQuestion.createMany({ data: rows });
@@ -148,7 +148,7 @@ describe("Free internships", () => {
   });
 
   it("accepts every new technical question set for a role", async () => {
-    for (const techCategory of ["frontend", "python", "webfundamentals", "aiml", "datascience"]) {
+    for (const techCategory of ["frontend", "python", "aiml", "datascience", "fullstack"]) {
       expect((await opening({ techCategory })).techCategory).toBe(techCategory);
     }
   });

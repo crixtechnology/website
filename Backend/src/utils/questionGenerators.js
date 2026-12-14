@@ -616,10 +616,11 @@ const python = [
 const GENERATORS = {
   quantitative, logical, verbal,
   quantitative_foundation: quantitative, logical_foundation: logical, verbal_foundation: verbal,
-  web, fullstack, datascience,
+  fullstack, datascience,
+  // The web patterns (HTML, CSS, JavaScript) live on in the frontend section;
+  // the Web Development and Web Fundamentals banks themselves were removed.
   frontend: web,
   python,
-  webfundamentals: [...web, ...byName(fullstack, "statusCode", "routeParams", "paginationOffset", "totalPages", "rateLimited")],
   aiml: datascience.filter((g) => !["sqlAverage", "groupTotal"].includes(g.name)),
 };
 

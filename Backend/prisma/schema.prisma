@@ -740,9 +740,9 @@ model JobOpening {
   title            String
   summary          String        @db.Text
   // Which technical question bank this role's test draws from:
-  // "web" | "fullstack" | "datascience" | "frontend" | "python" | "webfundamentals"
-  // | "aiml" (utils/careers.js TECH_CATEGORIES).
-  techCategory     String        @default("web")
+  // "fullstack" | "datascience" | "frontend" | "python" | "aiml"
+  // (utils/careers.js TECH_CATEGORIES).
+  techCategory     String        @default("fullstack")
   skills           Json          @default("[]")
   responsibilities Json          @default("[]")
   eligibility      Json          @default("[]")
