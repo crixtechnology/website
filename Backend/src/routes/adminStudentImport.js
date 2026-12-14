@@ -8,8 +8,9 @@
 // and cut-off). The student gets a test entry for each domain they chose and
 // nothing else, shown on their dashboard, so a "MERN Stack" student sees only
 // the MERN Stack test. A cell may list several domains, comma-separated (how a
-// Google Form's checkboxes export): that student gets each of those tests. A role can stay "closed" so it is never listed on the
-// public careers page and is only reached this way.
+// Google Form's checkboxes export): that student gets each of those tests. A
+// role can stay "closed" so it is never listed on the public careers page and
+// is only reached this way.
 //
 // The admin stays in control of who gets which test:
 //   - the upload is checked first (commit=false) and nothing is written: the
@@ -18,8 +19,12 @@
 //   - they choose whether test access starts now or waits for them to give it
 //     from Job applicants, where it can also be taken back or given again.
 //
-// An email that already has an account is never overwritten: its password and
-// details stay as they are; only its domain and test are added.
+// An email that already has an account is never overwritten: no new account,
+// no new password, its details stay as they are. The row must describe that
+// same person — its name and mobile number must match the account's (see
+// sameName / phoneKey) — and then only the domain and its tests are added. A
+// row whose name or mobile differs is skipped, with both versions shown, so the
+// admin can check who it really is.
 //
 // Students can also log in with their mobile number (routes/auth.js), so a new
 // account's number must be its own: one already on another account, or used
@@ -178,6 +183,22 @@ function matchOpening(label, openings) {
   return null;
 }
 
+// Names as people type them: case, extra spaces, dots and word order don't
+// count ("PATIL DEVENDRA VINOD " = "Devendra Vinod Patil"); spelling does.
+const nameWords = (v) => String(v || "").normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
+  .split(/[^\p{L}]+/u).filter(Boolean).sort().join(" ");
+const sameName = (a, b) => !!nameWords(a) && nameWords(a) === nameWords(b);
+
+// Why a row doesn't describe the existing account with its email, or "".
+function accountMismatch(s, account) {
+  const differs = [];
+  if (!sameName(s.name, account.name)) differs.push(`name (sheet: "${s.name || "empty"}", account: "${account.name}")`);
+  if (!account.phone) differs.push(`mobile (sheet: ${s.phone || "empty"}, account: none saved)`);
+  else if (phoneKey(s.phone) !== phoneKey(account.phone)) differs.push(`mobile (sheet: ${s.phone || "empty"}, account: ${account.phone})`);
+  if (!differs.length) return "";
+  return `This email already has an account, but its ${differs.join(" and ")} ${differs.length > 1 ? "don't" : "doesn't"} match — no test given. Correct the sheet, or give access in Job applicants`;
+}
+
 function parseOptions(raw) {
   let o = {};
   if (typeof raw === "string" && raw) {
@@ -217,7 +238,7 @@ async function analyse(rows, options) {
   const cell = (r, field) => (cols[field] === undefined ? "" : String(r[cols[field]] ?? "").trim());
   const emails = rows.slice(1).map((r) => cell(r, "email").toLowerCase()).filter(Boolean);
   const [accounts, openings] = await Promise.all([
-    prisma.user.findMany({ where: { email: { in: emails } }, select: { id: true, email: true, role: true, signupPending: true, name: true } }),
+    prisma.user.findMany({ where: { email: { in: emails } }, select: { id: true, email: true, role: true, signupPending: true, name: true, phone: true } }),
     prisma.jobOpening.findMany({ select: { id: true, title: true, slug: true, group: true, status: true, audience: true, techCategory: true }, orderBy: [{ status: "asc" }, { order: "asc" }, { title: "asc" }] }),
   ]);
   const accountByEmail = new Map(accounts.map((a) => [a.email, a]));
@@ -264,6 +285,11 @@ async function analyse(rows, options) {
     // account yet: the import sets it up like a new one.
     s.existing = !!(account && !account.signupPending);
     s.accountId = account ? account.id : null;
+    // An existing student: only verified, never changed.
+    if (s.existing && account.role !== "admin") {
+      const mismatch = accountMismatch(s, account);
+      if (mismatch) fail(mismatch);
+    }
 
     if (!s.existing) {
       if (!s.name) fail("Name is empty");

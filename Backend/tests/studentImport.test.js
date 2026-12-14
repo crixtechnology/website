@@ -187,21 +187,48 @@ describe("POST /api/admin/students/import", () => {
     expect(mailer.sendTestAccessEmail).toHaveBeenCalledTimes(2);
   });
 
-  it("leaves an existing account's password alone and adds its test only once", async () => {
+  it("gives an existing account its tests when name, email and mobile match — no new account or password", async () => {
+    await prisma.user.create({ data: { name: "Devendra Vinod Patil", email: "existing@example.com", phone: "+91 9033000000", passwordHash: await bcrypt.hash("TheirOwnPass", 4), role: "student" } });
+    const before = await prisma.user.count();
     const res = await upload(csv([
       HEADER,
-      "Someone Else,riya@example.com,9000000000,Hijack123,MERN Stack,,,",
-      "Neha Gupta,neha@example.com,,,MERN Stack,,,",
+      // Case, spaces, word order and the number's format don't matter.
+      '"PATIL  devendra Vinod ",EXISTING@example.com,90330 00000,SheetPass1,"MERN Stack, Data Science",New College,5,2027',
+      // Riya, already holding the MERN test: nothing is added twice.
+      "Riya Sharma,riya@example.com,9876543210,Hijack123,MERN Stack,,,",
     ]), { commit: true });
     expect(res.body.summary).toMatchObject({ created: 0, updated: 2, skipped: 0 });
+    expect(await prisma.user.count()).toBe(before);
+
+    const existing = await prisma.user.findUnique({ where: { email: "existing@example.com" }, include: { jobApplications: true } });
+    // The account itself is untouched: same password, name, phone, education.
+    expect(await bcrypt.compare("TheirOwnPass", existing.passwordHash)).toBe(true);
+    expect(existing).toMatchObject({ name: "Devendra Vinod Patil", phone: "+91 9033000000", college: "", mustChangePassword: false, internshipDomain: "MERN Stack, Data Science" });
+    expect(existing.jobApplications.map((a) => a.openingId).sort()).toEqual([mern._id, dataScience._id].sort());
+    expect(existing.jobApplications.every((a) => a.status === "test_pending")).toBe(true);
+
     const riya = await prisma.user.findUnique({ where: { email: "riya@example.com" }, include: { jobApplications: true } });
-    expect(riya.name).toBe("Riya Sharma");
-    expect(riya.phone).toBe("+91 9876543210");
     expect(await bcrypt.compare("Riya@2026", riya.passwordHash)).toBe(true);
     expect(riya.jobApplications).toHaveLength(1);
-    const neha = await prisma.user.findUnique({ where: { email: "neha@example.com" }, include: { jobApplications: true } });
-    expect(neha.internshipDomain).toBe("MERN Stack");
-    expect(neha.jobApplications.map((a) => [a.openingId, a.status])).toEqual([[mern._id, "test_pending"]]);
+  });
+
+  it("skips an existing account whose name or mobile differs from the sheet, showing both", async () => {
+    const res = await upload(csv([
+      HEADER,
+      "Someone Else,riya@example.com,9876543210,Hijack123,Data Science,,,",
+      "Devendra Patil,existing@example.com,9033000000,SheetPass1,Data Science,,,",
+      "Neha Gupta,neha@example.com,9111100000,NehaPass99,Data Science,,,",
+    ]), { commit: true });
+    expect(res.body.summary).toMatchObject({ created: 0, updated: 0, skipped: 3, testsGiven: 0 });
+    const errors = Object.fromEntries(res.body.rows.map((r) => [r.email, r.errors[0]]));
+    expect(errors["riya@example.com"]).toBe('This email already has an account, but its name (sheet: "Someone Else", account: "Riya Sharma") doesn\'t match — no test given. Correct the sheet, or give access in Job applicants');
+    expect(errors["existing@example.com"]).toMatch(/its name \(sheet: "Devendra Patil", account: "Devendra Vinod Patil"\) doesn't match/);
+    // Neha's account has no mobile saved, so the sheet's can't be checked.
+    expect(errors["neha@example.com"]).toMatch(/its mobile \(sheet: \+91 9111100000, account: none saved\) doesn't match/);
+
+    const phoneOff = await upload(csv([HEADER, "Riya Sharma,riya@example.com,9000000000,x,Data Science,,,"]));
+    expect(phoneOff.body.rows[0].errors[0]).toMatch(/its mobile \(sheet: \+91 9000000000, account: \+91 9876543210\) doesn't match/);
+    expect(await prisma.jobApplication.count({ where: { user: { email: { in: ["riya@example.com", "neha@example.com"] } }, openingId: dataScience._id } })).toBe(0);
   });
 
   it("follows the admin's choice of role per domain, and can leave tests locked", async () => {
