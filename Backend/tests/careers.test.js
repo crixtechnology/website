@@ -61,7 +61,7 @@ const walletOf = async (s) => (await authed(request(app).get("/api/me/wallet"), 
 // Ten questions in each general bank and each technical bank; option 0 is always right.
 async function seedBank() {
   const rows = [];
-  for (const category of ["quantitative", "logical", "verbal", "web", "fullstack", "datascience"]) {
+  for (const category of ["quantitative", "logical", "verbal", "frontend", "fullstack", "datascience"]) {
     for (let n = 1; n <= 10; n++) {
       rows.push({ category, text: `${category} question ${n}`, options: ["right", "wrong one", "wrong two", "wrong three"], correctIndex: 0 });
     }
@@ -71,7 +71,7 @@ async function seedBank() {
 
 async function opening(overrides = {}) {
   const res = await asAdmin(request(app).post("/api/admin/job-openings")).send({
-    title: `Web Intern ${++seq}`, summary: "Build things.", techCategory: "web",
+    title: `Web Intern ${++seq}`, summary: "Build things.", techCategory: "frontend",
     skills: ["HTML", "CSS"], responsibilities: ["Ship pages"], eligibility: ["Freshers welcome"],
     stipend: "Up to ₹6,000/month", experience: "0–1 year", duration: "3 months", mode: "Remote",
     durationMinutes: 30, questionCounts: { quantitative: 2, logical: 2, verbal: 2, technical: 4 },
@@ -544,7 +544,7 @@ describe("the test engine", () => {
     expect(res.status).toBe(200);
     const t = res.body;
     expect(t.questions).toHaveLength(10);
-    expect(t.questions.filter((q) => q.category === "web")).toHaveLength(4);
+    expect(t.questions.filter((q) => q.category === "frontend")).toHaveLength(4);
     expect(t.sessionId).toEqual(expect.any(String));
     // Nothing that reaches the browser says which option is right.
     expect(JSON.stringify(res.body)).not.toMatch(/correct/i);
@@ -818,7 +818,7 @@ describe("generated questions", () => {
     const generated = row.paper.filter((q) => q.generated);
     // Half of each section: 1 + 1 + 1 of the general ones and 2 of the 4 technical.
     expect(generated).toHaveLength(5);
-    expect(generated.filter((q) => q.category === "web")).toHaveLength(2);
+    expect(generated.filter((q) => q.category === "frontend")).toHaveLength(2);
     for (const q of generated) {
       expect(q.qid).toMatch(/^gen_[0-9a-f]{16}$/);
       expect(new Set(q.options).size).toBe(4);
@@ -867,11 +867,11 @@ describe("question bank (admin)", () => {
 
     const bad = [
       { category: "cooking", text: "Q", options: ["a", "b"], correctIndex: 0 },
-      { category: "web", text: "", options: ["a", "b"], correctIndex: 0 },
-      { category: "web", text: "Q", options: ["only one"], correctIndex: 0 },
-      { category: "web", text: "Q", options: ["a", "a"], correctIndex: 0 },
-      { category: "web", text: "Q", options: ["a", "b"], correctIndex: 2 },
-      { category: "web", text: "Q", options: ["a", "b"] },
+      { category: "frontend", text: "", options: ["a", "b"], correctIndex: 0 },
+      { category: "frontend", text: "Q", options: ["only one"], correctIndex: 0 },
+      { category: "frontend", text: "Q", options: ["a", "a"], correctIndex: 0 },
+      { category: "frontend", text: "Q", options: ["a", "b"], correctIndex: 2 },
+      { category: "frontend", text: "Q", options: ["a", "b"] },
     ];
     for (const body of bad) expect((await asAdmin(request(app).post("/api/admin/test-questions")).send(body)).status).toBe(400);
 
@@ -902,10 +902,10 @@ describe("question bank (admin)", () => {
       "datascience,Import: pick B,alpha,beta,gamma,,B",
       "Quantitative,Import: answer by text,10,20,30,40,30",
       "Cooking,Import: bad category,a,b,c,d,1",
-      "web,Import: bad answer,a,b,c,d,9",
-      "web,,a,b,c,d,1",
+      "frontend,Import: bad answer,a,b,c,d,9",
+      "frontend,,a,b,c,d,1",
       // A blank option before a filled one would shift the answer onto the wrong option.
-      "web,Import: gap,a,,c,d,3",
+      "frontend,Import: gap,a,,c,d,3",
     ].join("\r\n");
     const res = await upload(Buffer.from(csv, "utf8"));
     expect(res.status).toBe(201);
@@ -925,12 +925,12 @@ describe("question bank (admin)", () => {
     const wb = new ExcelJS.Workbook();
     const sheet = wb.addWorksheet("Questions");
     sheet.addRow(["category", "question", "option1", "option2", "option3", "option4", "correct"]);
-    sheet.addRow(["Web Development", "Excel: which tag makes a link?", "<a>", "<p>", "<div>", "<span>", 1]);
+    sheet.addRow(["Frontend", "Excel: which tag makes a link?", "<a>", "<p>", "<div>", "<span>", 1]);
     sheet.addRow(["verbal", "Excel: opposite of hot", "warm", "cold", "", "", "B"]);
     const res = await upload(Buffer.from(await wb.xlsx.writeBuffer()));
     expect(res.status).toBe(201);
     expect(res.body.created).toBe(2);
-    expect(await prisma.testQuestion.findFirst({ where: { text: "Excel: which tag makes a link?" } })).toMatchObject({ category: "web", correctIndex: 0 });
+    expect(await prisma.testQuestion.findFirst({ where: { text: "Excel: which tag makes a link?" } })).toMatchObject({ category: "frontend", correctIndex: 0 });
     expect(await prisma.testQuestion.findFirst({ where: { text: "Excel: opposite of hot" } })).toMatchObject({ options: ["warm", "cold"], correctIndex: 1 });
     await prisma.testQuestion.deleteMany({ where: { text: { startsWith: "Excel:" } } });
     // Longer than the default: this is the first test to load the Excel library,
@@ -1081,7 +1081,7 @@ describe("applicants (admin)", () => {
     const mineRow = sheet.getRow(emails.indexOf(s.email) + 2);
     expect(mineRow.getCell(header.indexOf("Status") + 1).text).toBe("Selected");
     expect(mineRow.getCell(header.indexOf("Score") + 1).value).toBe(1);
-    expect(mineRow.getCell(header.indexOf("Technical questions from") + 1).text).toBe("Web Development");
+    expect(mineRow.getCell(header.indexOf("Technical questions from") + 1).text).toBe("Frontend (React & JavaScript)");
   });
 
   it("lists wallet balances", async () => {

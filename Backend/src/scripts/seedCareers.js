@@ -1,7 +1,7 @@
 // Starter data for the careers page and the aptitude test: the three job
 // openings and a question bank for every category (general: quantitative,
 // logical reasoning, verbal ability, and their foundation versions; technical:
-// web, full stack, data science, frontend, python, web fundamentals, AI/ML).
+// full stack, data science, frontend, python, AI/ML).
 // Everything here is admin-editable afterwards (Admin → Job openings / Question bank).
 //
 // Safe to re-run — an opening whose slug already exists is skipped, and so is a
@@ -27,7 +27,7 @@ const openings = [
   {
     slug: "web-development-intern",
     title: "Web Development Intern",
-    techCategory: "web",
+    techCategory: "frontend",
     summary: "Build responsive, fast and accessible web pages for real client and in-house projects, working alongside our front-end team.",
     skills: ["HTML", "CSS", "JavaScript", "React basics", "Responsive design"],
     responsibilities: [

@@ -1,4 +1,4 @@
-// The aptitude test's starter question bank: 50 questions in each category, all
+// The aptitude test's starter question bank: at least 50 questions in each category, all
 // pitched above the basics (multi-step arithmetic, reasoning puzzles, usage and
 // vocabulary, and "what does this code actually do" questions for each role).
 // Loaded into the database by seedCareers.js; after that the bank is managed in
@@ -169,59 +169,6 @@ const verbal = [
   ["Author : Manuscript :: Architect : ?", ["Blueprint", "Brick", "Building", "Engineer"], 0],
 ];
 
-const web = [
-  ["What does console.log(typeof NaN) print?", ["\"NaN\"", "\"number\"", "\"object\"", "\"undefined\""], 1],
-  ["What does console.log(0.1 + 0.2 === 0.3) print?", ["true", "false", "undefined", "It throws a TypeError"], 1],
-  ["What does console.log([] + []) print?", ["An empty string", "An empty array", "0", "undefined"], 0],
-  ["What does console.log(1 + \"2\" - 1) print?", ["2", "11", "\"121\"", "NaN"], 1],
-  ["What does [1, 2, 3].map(parseInt) return?", ["[1, 2, 3]", "[1, NaN, NaN]", "[NaN, NaN, NaN]", "[1, 2, NaN]"], 1],
-  ["What does this code print?\nfor (var i = 0; i < 3; i++) {\n  setTimeout(() => console.log(i), 0);\n}", ["0 1 2", "0 0 0", "2 2 2", "3 3 3"], 3],
-  ["Which statement about let and var is correct?", ["var is block-scoped and let is function-scoped", "let is block-scoped and var is function-scoped", "Both can be redeclared in the same scope", "Neither is hoisted"], 1],
-  ["What is a closure in JavaScript?", ["A function that has finished running and can't be called again", "A function that remembers the variables of the scope it was created in", "A way of ending a loop early", "An object whose properties can't be changed"], 1],
-  ["In what order does this code print?\nconsole.log(\"A\");\nsetTimeout(() => console.log(\"B\"), 0);\nPromise.resolve().then(() => console.log(\"C\"));\nconsole.log(\"D\");", ["A B C D", "A D B C", "A D C B", "A C D B"], 2],
-  ["What do null == undefined and null === undefined evaluate to?", ["true and true", "true and false", "false and true", "false and false"], 1],
-  ["Event delegation — one listener on a parent handling events from many children — works because of which browser behaviour?", ["Event bubbling", "Hoisting", "The same-origin policy", "Garbage collection"], 0],
-  ["Which call stops a link from navigating, without stopping the click event from reaching parent elements?", ["event.stopPropagation()", "event.preventDefault()", "event.stopImmediatePropagation()", "return true"], 1],
-  ["Which array method returns a new array and leaves the original unchanged?", ["reverse()", "slice()", "sort()", "splice()"], 1],
-  ["What does this code print?\nconst a = [1, 2, 3];\nconst b = a;\nb.push(4);\nconsole.log(a.length);", ["3", "4", "undefined", "It throws an error because a is const"], 1],
-  ["What does this code print?\nconst o = { a: { b: 1 } };\nconst c = { ...o };\nc.a.b = 2;\nconsole.log(o.a.b);", ["1", "2", "undefined", "It throws an error"], 1],
-  ["Where does an arrow function get its value of this?", ["From the object it is called on", "From the scope in which it was defined", "It is always the global object", "It is always undefined"], 1],
-  ["What does [1, 2, 3, 4].reduce((a, b) => a + b, 10) return?", ["10", "14", "20", "24"], 2],
-  ["What does debouncing an input handler do?", ["Runs the handler at most once every fixed interval", "Waits until the events have paused for a set time before running the handler", "Runs the handler twice to confirm the value", "Cancels the browser's default behaviour"], 1],
-  ["What is the main difference between localStorage and sessionStorage?", ["localStorage is sent to the server with every request", "sessionStorage is cleared when the tab is closed", "sessionStorage can store objects directly", "localStorage is limited to 4 KB"], 1],
-  ["What does a function declared with the async keyword always return?", ["A Promise", "undefined", "A callback", "The value itself, synchronously"], 0],
-  ["Which of these selectors has the highest specificity?", ["ul li a", "a:hover", ".nav .item.active", "#nav .item"], 3],
-  ["An element has box-sizing: border-box, width: 200px, padding: 20px and border: 5px solid. How wide is it on screen?", ["200px", "210px", "240px", "250px"], 0],
-  ["An element with the default box-sizing has width: 200px, padding: 20px and border: 5px solid. How wide is it on screen?", ["200px", "225px", "240px", "250px"], 3],
-  ["An element with position: absolute is positioned relative to:", ["The viewport, always", "Its nearest ancestor that has a position other than static", "Its previous sibling", "The <body> element, always"], 1],
-  ["How does an element with position: sticky behave?", ["It is removed from the page flow like position: absolute", "It scrolls normally until it reaches a set offset, then stays fixed within its container", "It always stays in the same place on the screen", "It behaves exactly like position: relative"], 1],
-  ["The shorthand flex: 1 is equivalent to:", ["flex: 0 1 auto", "flex: 1 0 auto", "flex: 1 1 0%", "flex: 1 1 auto"], 2],
-  ["What does grid-template-columns: repeat(3, 1fr) create?", ["Three rows of equal height", "Three columns that share the available width equally", "Three columns, each 1 pixel wide", "A grid that repeats its content three times"], 1],
-  ["The CSS unit rem is relative to:", ["The font size of the parent element", "The font size of the root (html) element", "The width of the viewport", "The width of the parent element"], 1],
-  ["Setting z-index on an ordinary block element has no effect. What is the usual reason?", ["z-index needs a value above 100", "The element's position is static", "The element has no background colour", "z-index only works on images"], 1],
-  ["What is the difference between display: none and visibility: hidden?", ["There is no difference", "visibility: hidden removes the element from the layout; display: none keeps its space", "display: none removes the element from the layout; visibility: hidden keeps its space", "display: none only works on inline elements"], 2],
-  ["In a mobile-first stylesheet, which media query adds styles for tablets and larger screens?", ["@media (max-width: 768px)", "@media (min-width: 768px)", "@media screen and (orientation: portrait)", "@media (max-device-height: 768px)"], 1],
-  ["Which of these is a pseudo-element rather than a pseudo-class?", ["::before", ":focus", ":hover", ":nth-child(2)"], 0],
-  ["Margin collapsing in CSS happens between:", ["The horizontal margins of inline elements", "The vertical margins of adjacent block elements", "The padding of a parent and its child", "Any two flex items"], 1],
-  ["How does <script defer> behave?", ["It blocks HTML parsing while the script downloads and runs", "It downloads in parallel and runs as soon as it arrives, in any order", "It downloads in parallel and runs after the HTML is parsed, in document order", "It only runs when the user first interacts with the page"], 2],
-  ["Which HTML element is meant for self-contained content such as a blog post or a news story?", ["<article>", "<aside>", "<div>", "<section>"], 0],
-  ["What does an empty alt attribute (alt=\"\") on an image tell a screen reader?", ["That the image failed to load", "That the image is decorative and can be skipped", "That it should read out the file name", "That the image is a link"], 1],
-  ["How is a <label> correctly connected to its <input>?", ["By giving both the same class", "By setting the label's for attribute to the input's id", "By setting the label's name to the input's name", "By placing the label directly after the input"], 1],
-  ["What does <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"> do?", ["It makes the page's layout width match the device's width instead of a zoomed-out desktop width", "It stops the user from zooming", "It sets the page's default font size", "It tells search engines the page works on mobile"], 0],
-  ["What does the srcset attribute on an <img> element do?", ["It lazy-loads the image", "It lists fallback images in case one fails to load", "It lets the browser choose between image files based on screen size or pixel density", "It sets the image's alternative text"], 2],
-  ["A fetch() call from your page to another domain is blocked by CORS. Which statement is true?", ["The other server refused the connection", "The browser blocked your script from reading the response because the server did not send the right Access-Control headers", "CORS errors only happen over HTTP, never HTTPS", "Adding mode: \"no-cors\" lets your script read the response"], 1],
-  ["Why does React ask for a key on each item of a rendered list?", ["To style each item differently", "To identify which items changed, were added or were removed between renders", "To make the list sortable", "To stop the list from re-rendering"], 1],
-  ["When does useEffect(() => { ... }, []) run?", ["After every render", "Once, after the first render", "Before the first render", "Only when the component is removed"], 1],
-  ["In a React component, why doesn't state.count++ update the screen?", ["Because state values are always strings", "Because React only re-renders when the state setter is called with a new value", "Because ++ is not allowed in JSX", "Because the update is delayed by one second"], 1],
-  ["Starting from const [n, setN] = useState(0), a click handler runs setN(n + 1); setN(n + 1);. What is n after one click?", ["0", "1", "2", "It depends on the browser"], 1],
-  ["Which of these causes a React function component to re-render?", ["Changing a local variable declared with let", "A change to its state or props", "Changing the value of a ref", "Calling console.log inside it"], 1],
-  ["What is a controlled component in React?", ["A component that cannot be re-rendered", "A form element whose value is driven by React state", "A component wrapped in an error boundary", "A component that only an admin can see"], 1],
-  ["Two sibling components need the same piece of state. What does \"lifting state up\" mean?", ["Storing the state in localStorage", "Moving the state to their closest common parent and passing it down as props", "Copying the state into both components", "Moving the state into a CSS variable"], 1],
-  ["What is useMemo used for?", ["Running side effects after a render", "Caching the result of an expensive calculation between renders", "Storing a value that never causes a re-render", "Fetching data from an API"], 1],
-  ["What does React's virtual DOM make possible?", ["Running React without a browser's JavaScript engine", "Comparing the new UI with the previous one in memory, so only what changed is updated in the real DOM", "Storing the page on the server", "Skipping the need for HTML"], 1],
-  ["Why must React hooks not be called inside conditions or loops?", ["Hooks are slower inside loops", "React matches each hook to its stored state by the order in which hooks are called on every render", "Conditions are not allowed in function components", "It would make the component a class component"], 1],
-];
-
 const fullstack = [
   ["What is the difference between PUT and PATCH in a REST API?", ["PUT creates a resource, PATCH deletes one", "PUT replaces the whole resource, PATCH updates part of it", "PATCH replaces the whole resource, PUT updates part of it", "There is no difference"], 1],
   ["Which of these HTTP methods is NOT idempotent?", ["DELETE", "GET", "POST", "PUT"], 2],
@@ -329,16 +276,19 @@ const datascience = [
 ];
 
 const roles = require("./careerQuestionsRoles");
+const more = require("./careerQuestionsMore");
 
+// The Web Development and Web Fundamentals banks were removed on 2026-12-14
+// (their questions are deleted from the database by the migration
+// 20261214100000_remove_web_banks); each domain bank holds at least 80.
 module.exports = {
   quantitative, logical, verbal,
   quantitative_foundation: roles.quantitative_foundation,
   logical_foundation: roles.logical_foundation,
   verbal_foundation: roles.verbal_foundation,
-  web, fullstack,
-  datascience: [...datascience, ...roles.datascience],
-  frontend: roles.frontend,
-  python: roles.python,
-  webfundamentals: roles.webfundamentals,
-  aiml: roles.aiml,
+  fullstack: [...fullstack, ...more.fullstack],
+  datascience: [...datascience, ...roles.datascience, ...more.datascience],
+  frontend: [...roles.frontend, ...more.frontend],
+  python: [...roles.python, ...more.python],
+  aiml: [...roles.aiml, ...more.aiml],
 };

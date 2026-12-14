@@ -8,14 +8,14 @@ import { usePageMeta } from "../../hooks/usePageMeta.js";
 
 // Which technical question bank a role's test draws from.
 const TECH = [
-  ["web", "Web Development"], ["fullstack", "Full Stack Development"], ["datascience", "Data Science"],
+  ["fullstack", "Full Stack Development (MERN)"], ["datascience", "Data Science"],
   ["frontend", "Frontend (React & JavaScript)"], ["python", "Python Programming"],
-  ["webfundamentals", "Web Fundamentals (HTML, CSS, JS, HTTP)"], ["aiml", "AI / Machine Learning"],
+  ["aiml", "AI / Machine Learning"],
 ];
 const COUNT_FIELDS = [["quantitative", "Quantitative"], ["logical", "Logical reasoning"], ["verbal", "Verbal ability"], ["technical", "Technical"]];
 
 const EMPTY_FORM = {
-  title: "", summary: "", techCategory: "web", skills: "", responsibilities: "", eligibility: "",
+  title: "", summary: "", techCategory: "fullstack", skills: "", responsibilities: "", eligibility: "",
   stipend: "Up to ₹6,000/month (performance based)", experience: "0–1 year (freshers welcome)", duration: "3 months", mode: "Remote / Ahmedabad",
   startsOn: "", group: "", positions: "", order: "", durationMinutes: "30", quantitative: "10", logical: "10", verbal: "10", technical: "10",
   marksPerQuestion: "1", cutoffScore: "0", testOpensAt: "", testClosesAt: "",
@@ -37,7 +37,7 @@ export function testWindowLine(test) {
 function openingToForm(o) {
   const c = o.test.questionCounts || {};
   return {
-    title: o.title || "", summary: o.summary || "", techCategory: o.techCategory || "web",
+    title: o.title || "", summary: o.summary || "", techCategory: o.techCategory || "fullstack",
     skills: (o.skills || []).join(", "),
     responsibilities: (o.responsibilities || []).join("\n"),
     eligibility: (o.eligibility || []).join("\n"),

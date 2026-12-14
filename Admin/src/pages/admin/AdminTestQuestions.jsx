@@ -11,9 +11,9 @@ const CATEGORIES = [
   ["quantitative", "Quantitative"], ["logical", "Logical Reasoning"], ["verbal", "Verbal Ability"],
   ["quantitative_foundation", "Quantitative (foundation)"], ["logical_foundation", "Logical Reasoning (foundation)"],
   ["verbal_foundation", "Verbal Ability (foundation)"],
-  ["web", "Web Development"], ["fullstack", "Full Stack Development"], ["datascience", "Data Science"],
+  ["fullstack", "Full Stack Development (MERN)"], ["datascience", "Data Science"],
   ["frontend", "Frontend (React & JavaScript)"], ["python", "Python Programming"],
-  ["webfundamentals", "Web Fundamentals (HTML, CSS, JS, HTTP)"], ["aiml", "AI / Machine Learning"],
+  ["aiml", "AI / Machine Learning"],
 ];
 const EMPTY_FORM = { category: "quantitative", text: "", options: ["", "", "", ""], correctIndex: 0 };
 const MAX_OPTIONS = 6;
@@ -23,7 +23,7 @@ const TEMPLATE = [
   "category,question,option1,option2,option3,option4,correct",
   'quantitative,"What is 15% of 200?",20,25,30,35,3',
   'logical,"Find the next number: 2, 4, 8, 16, ?",24,30,32,36,C',
-  "web,Which tag creates a hyperlink?,<a>,<link>,<href>,<url>,1",
+  "frontend,Which hook adds state to a function component?,useState,useEffect,useRef,useMemo,1",
 ].join("\r\n");
 
 // The aptitude test's question bank: add, edit, switch off or delete questions,
@@ -182,7 +182,7 @@ export default function AdminTestQuestions() {
           <p className="form-note" style={{ margin: "0 0 14px" }}>
             First row: <b>category, question, option1, option2, option3, option4, correct</b> (up to option6). Category can be
             quantitative, logical, verbal (or quantitative_foundation, logical_foundation, verbal_foundation — used by
-            free-internship roles), web, fullstack, datascience, frontend, python, webfundamentals or aiml. Correct is the option's number (1–6), its letter (A–F), or its exact text.
+            free-internship roles), fullstack, datascience, frontend, python or aiml. Correct is the option's number (1–6), its letter (A–F), or its exact text.
           </p>
           <div className="admin-actions">
             <label className="btn btn-solid" style={{ cursor: upload.busy ? "wait" : "pointer" }}>

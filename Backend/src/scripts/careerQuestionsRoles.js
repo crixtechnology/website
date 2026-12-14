@@ -1,9 +1,10 @@
 // Question banks added for the free-internship roles (Frontend Developer,
-// Python Developer, Web Developer, AI/ML Developer, Data Scientist / Data
-// Analyst), which are open to students of every field:
+// Python Developer, AI/ML Developer, Data Scientist / Data Analyst), which are
+// open to students of every field (a Web Fundamentals bank was here too until
+// it was removed on 2026-12-14):
 //
 //   - one technical bank per role that had no close match before (frontend,
-//     python, webfundamentals, aiml), and more SQL, statistics and data-handling
+//     python, aiml), and more SQL, statistics and data-handling
 //     questions for the existing datascience bank;
 //   - gentler "foundation" quantitative, logical and verbal banks, which the
 //     free-internship roles draw from instead of the standard ones
@@ -102,51 +103,6 @@ const python = [
   ["How do you write a single-line comment in Python?", ["// comment", "# comment", "<!-- comment -->", "/* comment */"], 1],
   ["What does this code print?\ntry:\n    print(1 / 0)\nexcept ZeroDivisionError:\n    print(\"error\")", ["0", "inf", "error", "Nothing — the program crashes"], 2],
   ["What does print(type(3.0) == float) print?", ["True", "False", "float", "It raises an error"], 0],
-];
-
-const webfundamentals = [
-  ["What does HTML stand for?", ["HyperText Markup Language", "High Transfer Machine Language", "HyperTool Multi Language", "Home Text Making Language"], 0],
-  ["Which HTML tag makes a link to another page?", ["<link>", "<a>", "<href>", "<url>"], 1],
-  ["Which tag is used for the main heading of a page?", ["<head>", "<h1>", "<header>", "<title>"], 1],
-  ["What does the <title> tag control?", ["The largest heading on the page", "The text shown in the browser tab and in search results", "The page's first paragraph", "The site's logo"], 1],
-  ["Which input type hides the characters as they are typed?", ["text", "hidden", "password", "secret"], 2],
-  ["Which attribute makes a form field mandatory?", ["required", "mandatory", "validate", "must"], 0],
-  ["Which HTML element is meant for a block of navigation links?", ["<nav>", "<menu>", "<links>", "<navigation>"], 0],
-  ["How do you link an external stylesheet to an HTML page?", ["<style src=\"style.css\">", "<link rel=\"stylesheet\" href=\"style.css\">", "<css href=\"style.css\">", "<script href=\"style.css\">"], 1],
-  ["Which HTML attribute gives an image a text description for screen readers?", ["title", "alt", "src", "label"], 1],
-  ["Which CSS selector picks the element with id=\"menu\"?", [".menu", "#menu", "menu", "*menu"], 1],
-  ["Which CSS selector picks every element with class=\"card\"?", [".card", "#card", "card", "@card"], 0],
-  ["Which CSS property changes the colour of text?", ["font-color", "text-color", "color", "foreground"], 2],
-  ["In the CSS box model, what lies between an element's content and its border?", ["Margin", "Padding", "Outline", "Spacing"], 1],
-  ["Which CSS declaration lays out an element's children in a row that can share the space?", ["display: block", "display: flex", "position: absolute", "float: none"], 1],
-  ["With display: flex (in the default row direction), which property centres the items horizontally?", ["align-items: center", "justify-content: center", "text-align: center", "margin: center"], 1],
-  ["Which media query applies its styles only on screens 600px wide or narrower?", ["@media (min-width: 600px)", "@media (max-width: 600px)", "@screen 600px", "@media (orientation: 600px)"], 1],
-  ["How do you write a comment in a CSS file?", ["// comment", "<!-- comment -->", "/* comment */", "# comment"], 2],
-  ["Without defer or async, where is the best place for a <script> that works with the page's elements?", ["At the top of the <head>", "Just before the closing </body> tag", "Inside the <title> tag", "Inside a <style> tag"], 1],
-  ["Which JavaScript method returns the first element that matches a CSS selector?", ["document.getElement()", "document.querySelector()", "document.find()", "document.select()"], 1],
-  ["Which line runs the function handle when a button is clicked?", ["button.addEventListener(\"click\", handle)", "button.on(\"click\") = handle", "button.addEvent(\"click\", handle)", "button.listen(\"click\", handle)"], 0],
-  ["What does element.textContent = \"Hi\" do?", ["Adds a CSS class called Hi", "Replaces the element's text with Hi", "Logs Hi to the console", "Creates a new element"], 1],
-  ["What does this JavaScript print?\nlet x = 10;\nx += 5;\nconsole.log(x);", ["10", "15", "105", "5"], 1],
-  ["Which method turns a JavaScript object into a JSON string?", ["JSON.parse()", "JSON.stringify()", "Object.toJSON()", "String.json()"], 1],
-  ["Which method turns a JSON string into a JavaScript object?", ["JSON.parse()", "JSON.stringify()", "JSON.object()", "Object.fromJSON()"], 0],
-  ["What does the HTTP status code 404 mean?", ["The server crashed", "The requested page or resource was not found", "The request succeeded", "The page has moved permanently"], 1],
-  ["What does the HTTP status code 200 mean?", ["The request succeeded", "A new resource was created", "The resource was not found", "The user must log in"], 0],
-  ["What does a status code in the 500s (such as 500 or 503) tell you?", ["The client made a mistake in the request", "Something went wrong on the server", "The request succeeded", "The resource has moved"], 1],
-  ["Which HTTP method is normally used to fetch data without changing anything?", ["GET", "POST", "DELETE", "PATCH"], 0],
-  ["Which HTTP method is normally used to send a new record to the server, such as a sign-up form?", ["GET", "POST", "HEAD", "OPTIONS"], 1],
-  ["What does the S in HTTPS add?", ["Speed", "A secure, encrypted connection", "Search engine support", "Server-side rendering"], 1],
-  ["What does DNS do?", ["Stores the files of a website", "Turns a domain name such as example.com into the server's IP address", "Encrypts passwords", "Compresses images"], 1],
-  ["In the URL https://shop.example.com/products?id=42, what is ?id=42?", ["The domain", "The path", "The query string", "The port"], 2],
-  ["What is the job of a web server, such as one written in Node.js with Express?", ["Drawing the page on the user's screen", "Receiving HTTP requests and sending back responses", "Storing the browser's cookies", "Resizing images inside the browser"], 1],
-  ["What is an API in web development?", ["A design tool", "A defined way for programs to talk to each other — for example, a URL that returns data as JSON", "A type of database", "A CSS framework"], 1],
-  ["What does this Express code do?\napp.get(\"/hello\", (req, res) => res.send(\"Hi\"));", ["Sends Hi on every page of the site", "Responds with Hi when a GET request is made to /hello", "Creates a file called hello", "Redirects /hello to the home page"], 1],
-  ["What is the safest way to store user passwords in a database?", ["As plain text", "Encrypted with a key kept in the same database", "Hashed with a slow algorithm made for passwords, such as bcrypt", "Base64-encoded"], 2],
-  ["What is a cookie?", ["A small piece of data the server asks the browser to store and send back with later requests", "A JavaScript library", "A type of image file", "A kind of server error"], 0],
-  ["Why must form input be checked on the server and not only in the browser?", ["Checks in the browser are slower", "Browser checks can be bypassed, so the server must never trust the data it receives", "The server can't receive form data otherwise", "It doesn't need to be — browser checks are enough"], 1],
-  ["Which of these is a relational (SQL) database?", ["MySQL", "React", "Express", "Redis"], 0],
-  ["Which SQL statement reads rows from a table?", ["GET", "SELECT", "READ", "FETCH ROWS"], 1],
-  ["What does git commit do?", ["Uploads your code to GitHub", "Saves a snapshot of the staged changes in your local repository", "Deletes old files", "Downloads the latest code from the team"], 1],
-  ["What does the Network tab of the browser's developer tools show?", ["Only the page's CSS", "The requests the page made, with their status codes and timings", "The computer's Wi-Fi settings", "The contents of the site's database"], 1],
 ];
 
 const aiml = [
@@ -330,4 +286,4 @@ const verbal_foundation = [
   ["Choose the correct question tag: \"You are coming, ___?\"", ["aren't you", "isn't it", "don't you", "are you"], 0],
 ];
 
-module.exports = { frontend, python, webfundamentals, aiml, datascience, quantitative_foundation, logical_foundation, verbal_foundation };
+module.exports = { frontend, python, aiml, datascience, quantitative_foundation, logical_foundation, verbal_foundation };

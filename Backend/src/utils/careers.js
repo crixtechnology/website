@@ -17,17 +17,17 @@ const CATEGORIES = {
   quantitative_foundation: "Quantitative (foundation)",
   logical_foundation: "Logical Reasoning (foundation)",
   verbal_foundation: "Verbal Ability (foundation)",
-  web: "Web Development",
   fullstack: "Full Stack Development",
   datascience: "Data Science",
   frontend: "Frontend (React & JavaScript)",
   python: "Python Programming",
-  webfundamentals: "Web Fundamentals (HTML, CSS, JS, HTTP)",
   aiml: "AI / Machine Learning",
 };
 const GENERAL_CATEGORIES = ["quantitative", "logical", "verbal"];
 // The role-specific banks; a JobOpening picks one as its techCategory.
-const TECH_CATEGORIES = ["web", "fullstack", "datascience", "frontend", "python", "webfundamentals", "aiml"];
+// (Web Development and Web Fundamentals were removed on 2026-12-14; roles that
+// used them were moved to frontend by migration 20261214100000_remove_web_banks.)
+const TECH_CATEGORIES = ["fullstack", "datascience", "frontend", "python", "aiml"];
 const isCategory = (c) => Object.prototype.hasOwnProperty.call(CATEGORIES, c);
 
 // The bank a role's general section draws from. Free-internship roles are open
@@ -193,7 +193,7 @@ async function buildPaper(opening, settings = {}) {
   const counts = normalizeCounts(opening.questionCounts);
   const plan = [
     ...GENERAL_CATEGORIES.map((section) => [generalBankFor(opening, section), counts[section], section]),
-    [TECH_CATEGORIES.includes(opening.techCategory) ? opening.techCategory : "web", counts.technical],
+    [TECH_CATEGORIES.includes(opening.techCategory) ? opening.techCategory : "fullstack", counts.technical],
   ];
   const paper = [];
   for (let [category, wanted, standard] of plan) {
