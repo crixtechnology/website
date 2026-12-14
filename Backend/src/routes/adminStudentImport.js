@@ -21,11 +21,11 @@
 //     from Job applicants, where it can also be taken back or given again.
 //
 // An email that already has an account is never overwritten: no new account,
-// no new password, its details stay as they are. The row must describe that
-// same person — its name and mobile number must match the account's (see
-// sameName / phoneKey) — and then only the domain and its tests are added. A
-// row whose name or mobile differs is skipped, with both versions shown, so the
-// admin can check who it really is.
+// no new password, its name, mobile and education stay as they are. The email
+// is what identifies the student: they get their domain's test from the sheet
+// even when the account's name or mobile differ (accounts made from the login
+// form have a placeholder name and no mobile). Where they differ, the row
+// carries a note for the admin (accountDifferences), not a problem.
 //
 // Students can also log in with their mobile number (routes/auth.js), so a new
 // account's number must be its own: one already on another account, or used
@@ -191,14 +191,14 @@ const nameWords = (v) => String(v || "").normalize("NFKD").replace(/[\u0300-\u03
   .split(/[^\p{L}]+/u).filter(Boolean).sort().join(" ");
 const sameName = (a, b) => !!nameWords(a) && nameWords(a) === nameWords(b);
 
-// Why a row doesn't describe the existing account with its email, or "".
-function accountMismatch(s, account) {
+// For the admin's information only: how an existing account's details differ
+// from the sheet's, or "". The test is given either way; the account is unchanged.
+function accountDifferences(s, account) {
   const differs = [];
   if (!sameName(s.name, account.name)) differs.push(`name (sheet: "${s.name || "empty"}", account: "${account.name}")`);
   if (!account.phone) differs.push(`mobile (sheet: ${s.phone || "empty"}, account: none saved)`);
   else if (phoneKey(s.phone) !== phoneKey(account.phone)) differs.push(`mobile (sheet: ${s.phone || "empty"}, account: ${account.phone})`);
-  if (!differs.length) return "";
-  return `This email already has an account, but its ${differs.join(" and ")} ${differs.length > 1 ? "don't" : "doesn't"} match — no test given. Correct the sheet, or give access in Job applicants`;
+  return differs.length ? `Existing account — test given; account left as it is. Its ${differs.join(" and ")} differ from the sheet.` : "";
 }
 
 function parseOptions(raw) {
@@ -292,11 +292,8 @@ async function analyse(rows, options) {
     // account yet: the import sets it up like a new one.
     s.existing = !!(account && !account.signupPending);
     s.accountId = account ? account.id : null;
-    // An existing student: only verified, never changed.
-    if (s.existing && account.role !== "admin") {
-      const mismatch = accountMismatch(s, account);
-      if (mismatch) fail(mismatch);
-    }
+    // An existing student: given the test by their email; never changed.
+    s.note = s.existing && account.role !== "admin" ? accountDifferences(s, account) : "";
 
     if (!s.existing) {
       if (!s.name) fail("Name is empty");
@@ -364,6 +361,8 @@ function rowView(s, extra = {}) {
     // Domains also ticked in the sheet but not used (only the first counts).
     otherDomains: s.otherDomains,
     account: s.existing ? "existing" : "new",
+    // An existing account whose name or mobile differ from the sheet (information only).
+    note: s.note || "",
     errors: s.problems,
     ...extra,
   };
@@ -480,6 +479,7 @@ router.post(
           withProblems: students.length - ready.length,
           newAccounts: ready.filter((s) => !s.existing).length,
           existingAccounts: ready.filter((s) => s.existing).length,
+          existingWithDifferentDetails: ready.filter((s) => s.existing && s.note).length,
           withTest: ready.filter((s) => s.openingIds.length).length,
           tests: ready.reduce((n, s) => n + s.openingIds.length, 0),
           // Students who ticked more than one domain: they get the first one only.

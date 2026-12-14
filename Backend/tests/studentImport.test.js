@@ -187,7 +187,7 @@ describe("POST /api/admin/students/import", () => {
     expect(mailer.sendTestAccessEmail).toHaveBeenCalledTimes(2);
   });
 
-  it("gives an existing account its tests when name, email and mobile match — no new account or password", async () => {
+  it("gives an existing account its test when name, email and mobile match — no new account or password", async () => {
     await prisma.user.create({ data: { name: "Devendra Vinod Patil", email: "existing@example.com", phone: "+91 9033000000", passwordHash: await bcrypt.hash("TheirOwnPass", 4), role: "student" } });
     const before = await prisma.user.count();
     const res = await upload(csv([
@@ -213,23 +213,37 @@ describe("POST /api/admin/students/import", () => {
     expect(riya.jobApplications).toHaveLength(1);
   });
 
-  it("skips an existing account whose name or mobile differs from the sheet, showing both", async () => {
+  it("gives an existing account its test by email even when its name or mobile differ — the account is left as it is", async () => {
+    // Made from the login form: a placeholder name and no mobile saved.
+    await prisma.user.create({ data: { name: "Rushabhsolanki", email: "rushabh@example.com", phone: "", passwordHash: await bcrypt.hash("HisOwnPass", 4), role: "student", profilePending: true } });
+    await prisma.user.create({ data: { name: "Asha Mehta", email: "asha@example.com", phone: "+91 9000022222", passwordHash: await bcrypt.hash("HerOwnPass", 4), role: "student" } });
+    const before = await prisma.user.count();
     const res = await upload(csv([
       HEADER,
-      "Someone Else,riya@example.com,9876543210,Hijack123,Data Science,,,",
-      "Devendra Patil,existing@example.com,9033000000,SheetPass1,Data Science,,,",
-      "Neha Gupta,neha@example.com,9111100000,NehaPass99,Data Science,,,",
+      'Rushabh Solanki,rushabh@example.com,7984487674,SheetPass1,"Data Science, MERN Stack",,,',
+      "Someone Else,asha@example.com,9000099999,SheetPass2,Data Science,,,",
     ]), { commit: true });
-    expect(res.body.summary).toMatchObject({ created: 0, updated: 0, skipped: 3, testsGiven: 0 });
-    const errors = Object.fromEntries(res.body.rows.map((r) => [r.email, r.errors[0]]));
-    expect(errors["riya@example.com"]).toBe('This email already has an account, but its name (sheet: "Someone Else", account: "Riya Sharma") doesn\'t match — no test given. Correct the sheet, or give access in Job applicants');
-    expect(errors["existing@example.com"]).toMatch(/its name \(sheet: "Devendra Patil", account: "Devendra Vinod Patil"\) doesn't match/);
-    // Neha's account has no mobile saved, so the sheet's can't be checked.
-    expect(errors["neha@example.com"]).toMatch(/its mobile \(sheet: \+91 9111100000, account: none saved\) doesn't match/);
+    expect(res.body.summary).toMatchObject({ created: 0, updated: 2, skipped: 0, testsGiven: 2, existingAccounts: 2, existingWithDifferentDetails: 2 });
+    expect(await prisma.user.count()).toBe(before);
 
-    const phoneOff = await upload(csv([HEADER, "Riya Sharma,riya@example.com,9000000000,x,Data Science,,,"]));
-    expect(phoneOff.body.rows[0].errors[0]).toMatch(/its mobile \(sheet: \+91 9000000000, account: \+91 9876543210\) doesn't match/);
-    expect(await prisma.jobApplication.count({ where: { user: { email: { in: ["riya@example.com", "neha@example.com"] } }, openingId: dataScience._id } })).toBe(0);
+    const notes = Object.fromEntries(res.body.rows.map((r) => [r.email, r.note]));
+    expect(notes["rushabh@example.com"]).toBe('Existing account — test given; account left as it is. Its name (sheet: "Rushabh Solanki", account: "Rushabhsolanki") and mobile (sheet: +91 7984487674, account: none saved) differ from the sheet.');
+    expect(notes["asha@example.com"]).toMatch(/Its name \(sheet: "Someone Else", account: "Asha Mehta"\) and mobile \(sheet: \+91 9000099999, account: \+91 9000022222\) differ/);
+    expect(res.body.rows.every((r) => r.errors.length === 0)).toBe(true);
+
+    // The accounts themselves are unchanged; each gets only its first domain's test.
+    const rushabh = await prisma.user.findUnique({ where: { email: "rushabh@example.com" }, include: { jobApplications: true } });
+    expect(rushabh).toMatchObject({ name: "Rushabhsolanki", phone: "", mustChangePassword: false });
+    expect(await bcrypt.compare("HisOwnPass", rushabh.passwordHash)).toBe(true);
+    expect(rushabh.jobApplications.map((a) => [a.openingId, a.status])).toEqual([[dataScience._id, "test_pending"]]);
+    const asha = await prisma.user.findUnique({ where: { email: "asha@example.com" }, include: { jobApplications: true } });
+    expect(asha).toMatchObject({ name: "Asha Mehta", phone: "+91 9000022222" });
+    expect(await bcrypt.compare("HerOwnPass", asha.passwordHash)).toBe(true);
+    expect(asha.jobApplications.map((a) => a.openingId)).toEqual([dataScience._id]);
+
+    // An existing account whose details match carries no note.
+    const same = await upload(csv([HEADER, "Asha Mehta,asha@example.com,90000 22222,x,Data Science,,,"]));
+    expect(same.body.rows[0].note).toBe("");
   });
 
   it("follows the admin's choice of role per domain, and can leave tests locked", async () => {
