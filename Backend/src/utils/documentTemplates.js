@@ -1,0 +1,283 @@
+// The wording of offer letters and certificates (Admin → Letters &
+// certificates → Templates). Each domain can have its own template; a document
+// uses the template whose domains include its domain, else the kind's default,
+// else the built-in wording below. When a document is issued, the template is
+// filled in with that person's details and the result is frozen into the
+// document (IssuedDocument.content), so editing a template later never changes
+// an issued document or its verification.
+//
+// The letterhead, the reference no. / date line, the signature block and the
+// verification footer are fixed; a template is everything in between.
+//
+// Template language (one line at a time):
+//   ## Heading               a section heading
+//   > Text                   a paragraph in larger type (the certificate's opening)
+//   - Item   or   • Item     a bullet point
+//   1. Item                  a numbered point
+//   any other line           a line of text (a long one wraps)
+//   (empty line)             space between blocks
+//   **bold**                 bold text, anywhere in a line
+//   {placeholder}            the document's details — see PLACEHOLDERS. A line
+//                            with a placeholder that is empty for this document
+//                            (e.g. no college) is left out.
+//   [stipend] Text…          the line only when the document has a stipend;
+//   [no stipend] Text…       …only when it has none. Any placeholder name works.
+//   [college: text]          inline: "text" only when the college is filled in
+//   {key_areas}              alone on a line: the key areas as bullet points
+const { prisma } = require("../db");
+const { COMPANY } = require("./companyInfo");
+
+const MAX_BODY = 20000;
+
+const PLACEHOLDERS = {
+  name: "Full name",
+  college: "College (empty if not given)",
+  enrollment_no: "Enrollment number (empty if not given)",
+  domain: "Domain, e.g. Web Development",
+  position: "Position, e.g. Web Development Intern",
+  mode: "Online (Remote) / Offline (On-site) / Hybrid",
+  mode_word: "online / on-site / hybrid",
+  duration: "e.g. 3 Months, 15 Days",
+  a_duration: "e.g. a 3-month, an 8-week",
+  start_date: "e.g. 15 December 2026",
+  end_date: "e.g. 14 March 2027",
+  issue_date: "The document's date",
+  stipend: "Offer letters: the stipend, empty if unpaid",
+  key_areas: "Certificates, alone on a line: the key areas as bullets",
+  company_email: COMPANY.email,
+};
+const NAMES = Object.keys(PLACEHOLDERS);
+
+const DEFAULT_KEY_AREAS = [
+  "Hands-on work in the assigned domain using industry-standard tools and frameworks.",
+  "Building and testing practical projects under the guidance of mentors.",
+  "Problem-solving, debugging and following professional development practices.",
+  "Collaboration, communication and version control with Git/GitHub.",
+];
+
+const BUILT_IN = {
+  offer_letter: {
+    name: "Built-in offer letter",
+    title: "",
+    keyAreas: "",
+    body: `**Dear {name},**
+We are delighted to offer you {a_duration} {mode_word} internship at CRIX Technology in the domain of **{domain}**, commencing on **{start_date}** and concluding on **{end_date}**. Your application stood out to us, and we are confident that your skills, curiosity, and enthusiasm will make a meaningful contribution to our team.
+
+## Internship Details:
+**College:** {college}
+**Enrollment No.:** {enrollment_no}
+**Position:** {position}
+**Duration:** {duration}
+**Period:** {start_date} to {end_date}
+**Mode:** {mode}
+
+## Internship Overview:
+This internship gives you the opportunity to work closely with our experienced mentors on real-world projects. You will apply your knowledge to practical, hands-on tasks while building industry-relevant skills and the professional confidence to take into your career.
+
+## Internship Objectives:
+1. Gain hands-on experience in your assigned domain using relevant tools and frameworks.
+2. Work on real projects and tasks under the guidance of our mentors.
+3. Collaborate with the team to strengthen your problem-solving and technical skills.
+4. Attend training sessions and workshops on industry best practices.
+
+## Expectations:
+- Participate actively and sincerely in all sessions and assigned tasks.
+- Adhere to the program guidelines, schedules, and code of conduct.
+- Maintain professionalism, discipline, and a willingness to learn.
+
+## Compensation:
+[stipend] This internship carries a stipend of **{stipend}**, paid as per company policy. It also offers hands-on experience, exposure to live projects, mentorship from practitioners in your assigned domain, and a Certificate of Completion awarded upon successful completion of the program.
+[no stipend] While this internship is unpaid, it offers significant professional value - hands-on experience, exposure to live projects, mentorship from practitioners in your assigned domain, and a Certificate of Completion awarded upon successful completion of the program.
+
+## Confirmation of Acceptance:
+To confirm your acceptance, please reply with a signed soft copy of this letter **within 7 days of receipt**, along with proof of enrolment in an educational institution (if applicable).
+
+We look forward to welcoming you to our team. For any questions, contact us at {company_email}.`,
+  },
+  certificate: {
+    name: "Built-in certificate",
+    title: "CERTIFICATE OF COMPLETION",
+    keyAreas: DEFAULT_KEY_AREAS.join("\n"),
+    body: `> This is to certify that **{name}**[college:, a student of **{college}**][enrollment_no:, bearing Enrollment No. **{enrollment_no}**], has successfully completed {a_duration} {mode_word} internship at CRIX Technology in the domain of **{domain}**, from **{start_date}** to **{end_date}**.
+
+## Internship Details:
+**Position:** {position}
+**Duration:** {duration}
+**Mode:** {mode}
+**Period:** {start_date} to {end_date}
+
+## Key Areas Covered:
+{key_areas}
+
+During the internship, they demonstrated strong dedication, professionalism, discipline, and a keen willingness to learn, consistently meeting program expectations and contributing meaningfully to assigned projects.
+
+We congratulate them on this achievement and wish them continued success in their future endeavors.`,
+  },
+};
+
+// ---------------------------------------------------------------------------
+// Checking a template.
+const LINE_COND = /^\[(no\s+)?([a-z_]+)\]\s*/i;
+const INLINE_COND = /\[(no\s+)?([a-z_]+):([^\]]*)\]/gi;
+const PLACEHOLDER = /\{([a-z_]+)\}/gi;
+
+const keyOf = (s) => String(s || "").trim().replace(/\s+/g, " ").toLowerCase();
+const splitDomains = (s) => [...new Set(String(s || "").split(/[,\n]/).map((d) => d.trim().replace(/\s+/g, " ")).filter(Boolean))];
+
+// Returns { value } (cleaned) or { error }.
+function validateTemplate(input = {}, { requireName = true } = {}) {
+  const type = String(input.type || "");
+  if (!["offer_letter", "certificate"].includes(type)) return { error: "Choose offer letter or certificate." };
+  const name = String(input.name || "").trim().replace(/\s+/g, " ");
+  if (requireName && (!name || name.length > 80)) return { error: "Give the template a name (up to 80 characters)." };
+  const body = String(input.body || "").replace(/\r\n?/g, "\n").replace(/\t/g, "  ").trim();
+  if (!body) return { error: "The template text is empty." };
+  if (body.length > MAX_BODY) return { error: `The template text is too long (up to ${MAX_BODY} characters).` };
+  const title = String(input.title || "").trim().replace(/\s+/g, " ");
+  if (title.length > 80) return { error: "The title is too long (up to 80 characters)." };
+  const domains = splitDomains(input.domains);
+  const domainsText = domains.join(", ");
+  if (domainsText.length > 1000) return { error: "Too many domains (up to 1000 characters)." };
+  const keyAreas = String(input.keyAreas || "").replace(/\r\n?/g, "\n").trim();
+  if (keyAreas.length > 2000) return { error: "The key areas are too long (up to 2000 characters)." };
+
+  // Every name used must be a known one — a typo would silently drop a line.
+  const unknown = new Set();
+  const check = (n) => { if (!NAMES.includes(n.toLowerCase())) unknown.add(n); };
+  for (const line of body.split("\n")) {
+    const c = LINE_COND.exec(line.trim());
+    if (c) check(c[2]);
+    for (const m of line.matchAll(INLINE_COND)) check(m[2]);
+    for (const m of line.matchAll(PLACEHOLDER)) {
+      check(m[1]);
+      if (m[1].toLowerCase() === "key_areas" && line.replace(LINE_COND, "").trim() !== "{key_areas}") {
+        return { error: "{key_areas} must be on a line of its own." };
+      }
+    }
+    // A brace that isn't part of a {placeholder} — e.g. "{college: from …}" instead of "[college: from …]".
+    if (/[{}]/.test(line.replace(PLACEHOLDER, ""))) {
+      return { error: `Check the braces in: "${line.trim().slice(0, 80)}". Use {name} for a detail, and [name: text] for text shown only when that detail is filled in.` };
+    }
+  }
+  if (unknown.size) {
+    return { error: `Unknown name${unknown.size === 1 ? "" : "s"}: ${[...unknown].map((n) => `{${n}}`).join(", ")}. Use one of: ${NAMES.map((n) => `{${n}}`).join(", ")}.` };
+  }
+  if (type === "offer_letter" && /\{key_areas\}/i.test(body)) return { error: "{key_areas} is for certificates only." };
+  return { value: { type, name, title: type === "certificate" ? title : "", domains: domainsText, body, keyAreas: type === "certificate" ? keyAreas : "", isDefault: input.isDefault === true } };
+}
+
+// ---------------------------------------------------------------------------
+// Filling a template in.
+// `values`: the placeholder values for this document (all strings; "" = not given).
+const clean = (v) => String(v == null ? "" : v).replace(/\*\*/g, "").replace(/[\r\n]+/g, " ").trim();
+
+function fillTemplate(template, values, docKeyAreas = "") {
+  const val = (n) => clean(values[n.toLowerCase()]);
+  const truthy = (n) => !!val(n);
+  const out = [];
+  for (const raw of String(template.body || "").split("\n")) {
+    let line = raw.replace(/\s+$/, "");
+    const c = LINE_COND.exec(line.trim());
+    if (c) {
+      const want = !c[1];
+      if (truthy(c[2]) !== want) continue;
+      line = line.trim().replace(LINE_COND, "");
+    }
+    line = line.replace(INLINE_COND, (m, no, n, text) => ((truthy(n) === !no) ? text : ""));
+    if (line.trim().toLowerCase() === "{key_areas}") {
+      const items = keyAreaList(docKeyAreas).length ? keyAreaList(docKeyAreas) : keyAreaList(template.keyAreas).length ? keyAreaList(template.keyAreas) : DEFAULT_KEY_AREAS;
+      for (const item of items) out.push(`- ${clean(item)}`);
+      continue;
+    }
+    let missing = false;
+    line = line.replace(PLACEHOLDER, (m, n) => {
+      const v = val(n);
+      if (!v) missing = true;
+      return v;
+    });
+    if (missing) continue;
+    out.push(line);
+  }
+  // No runs of empty lines, none at either end.
+  const body = out.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  return { title: clean(template.title), body };
+}
+
+const keyAreaList = (text) => String(text || "").split(/\r?\n/).map((s) => s.replace(/^[\s•\-*\d.)]+/, "").trim()).filter(Boolean);
+
+// ---------------------------------------------------------------------------
+// Stored templates.
+const view = (t) => ({
+  _id: t.id, type: t.type, name: t.name, domains: t.domains, title: t.title, body: t.body, keyAreas: t.keyAreas,
+  isDefault: t.isDefault, builtIn: false, updatedAt: t.updatedAt,
+});
+const builtInView = (type) => ({ _id: `builtin-${type}`, type, ...BUILT_IN[type], domains: "", isDefault: false, builtIn: true });
+
+async function listTemplates() {
+  const rows = await prisma.documentTemplate.findMany({ orderBy: [{ type: "asc" }, { isDefault: "desc" }, { name: "asc" }] });
+  return rows.map(view);
+}
+
+// The template a document uses: the one asked for, else the one listing its
+// domain, else the kind's default, else the built-in one.
+async function pickTemplate(type, domain, templateId) {
+  if (templateId && !String(templateId).startsWith("builtin-")) {
+    const t = await prisma.documentTemplate.findUnique({ where: { id: String(templateId) } });
+    if (!t || t.type !== type) return { error: "That template wasn't found for this kind of document." };
+    return { template: t };
+  }
+  if (templateId) return { template: { ...BUILT_IN[type], type } };
+  const rows = await prisma.documentTemplate.findMany({ where: { type } });
+  const key = keyOf(domain);
+  const byDomain = rows.find((t) => splitDomains(t.domains).some((d) => keyOf(d) === key));
+  if (byDomain) return { template: byDomain };
+  const def = rows.find((t) => t.isDefault);
+  return { template: def || { ...BUILT_IN[type], type } };
+}
+
+// Two templates of a kind can't both claim one domain: which would a document use?
+async function domainClash(value, exceptId = null) {
+  const mine = splitDomains(value.domains).map(keyOf);
+  if (!mine.length) return null;
+  const rows = await prisma.documentTemplate.findMany({ where: { type: value.type, ...(exceptId ? { id: { not: exceptId } } : {}) } });
+  for (const t of rows) {
+    const hit = splitDomains(t.domains).find((d) => mine.includes(keyOf(d)));
+    if (hit) return `"${hit}" is already in the template "${t.name}".`;
+  }
+  return null;
+}
+
+async function saveTemplate(input, id = null) {
+  const { value, error } = validateTemplate(input);
+  if (error) return { error, status: 400 };
+  const clash = await domainClash(value, id);
+  if (clash) return { error: clash, status: 409 };
+  try {
+    const saved = await prisma.$transaction(async (tx) => {
+      // One default per kind.
+      if (value.isDefault) await tx.documentTemplate.updateMany({ where: { type: value.type, isDefault: true, ...(id ? { id: { not: id } } : {}) }, data: { isDefault: false } });
+      if (id) {
+        const existing = await tx.documentTemplate.findUnique({ where: { id } });
+        if (!existing) return null;
+        return tx.documentTemplate.update({ where: { id }, data: value });
+      }
+      return tx.documentTemplate.create({ data: value });
+    });
+    if (!saved) return { error: "Template not found.", status: 404 };
+    return { template: view(saved) };
+  } catch (e) {
+    if (e && e.code === "P2002") return { error: `There is already a ${value.type === "offer_letter" ? "offer letter" : "certificate"} template called "${value.name}".`, status: 409 };
+    throw e;
+  }
+}
+
+async function deleteTemplate(id) {
+  const r = await prisma.documentTemplate.deleteMany({ where: { id } });
+  return r.count ? { ok: true } : { error: "Template not found.", status: 404 };
+}
+
+module.exports = {
+  PLACEHOLDERS, BUILT_IN, DEFAULT_KEY_AREAS, MAX_BODY,
+  validateTemplate, fillTemplate, keyAreaList, splitDomains,
+  listTemplates, builtInView, pickTemplate, saveTemplate, deleteTemplate,
+};

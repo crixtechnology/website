@@ -7,6 +7,7 @@ import {
   adminGetDocuments, adminIssueDocument, adminIssueCertificateFor, adminRevokeDocument, adminRestoreDocument,
   adminBulkDocuments, adminGetDocumentSettings, adminSaveSignatory, adminSetDocumentImage, adminRemoveDocumentImage,
   adminResetDocumentImage, adminGetDocumentPdf, adminGetDocumentsZip,
+  adminGetDocTemplates, adminSaveDocTemplate, adminDeleteDocTemplate, adminPreviewDocTemplate,
 } from "../../services/api.js";
 
 // Admin → Letters & certificates. Every offer letter and completion certificate
@@ -17,7 +18,7 @@ import {
 
 const TYPE_LABEL = { offer_letter: "Offer letter", certificate: "Certificate" };
 const BLANK = {
-  type: "offer_letter", recipientName: "", recipientEmail: "", college: "", enrollmentNumber: "", domain: "", position: "",
+  type: "offer_letter", templateId: "", recipientName: "", recipientEmail: "", college: "", enrollmentNumber: "", domain: "", position: "",
   mode: "Online (Remote)", startDate: "", endDate: "", durationLabel: "", issueDate: "", stipend: "", keyAreas: "",
 };
 const BATCH_ROWS = 20;
@@ -81,7 +82,13 @@ export default function AdminDocuments() {
   const [selected, setSelected] = useState(() => new Set());
   const [settings, setSettings] = useState(null);
   const [modes, setModes] = useState(["Online (Remote)", "Offline (On-site)", "Hybrid"]);
-  const [panel, setPanel] = useState(""); // "" | "issue" | "bulk" | "settings"
+  const [panel, setPanel] = useState(""); // "" | "issue" | "bulk" | "templates" | "settings"
+  const [tpl, setTpl] = useState(null); // { templates, builtIn, placeholders }
+  const loadTemplates = useCallback(async () => {
+    const res = await adminGetDocTemplates();
+    if (res.ok) setTpl(res);
+  }, []);
+  useEffect(() => { loadTemplates(); }, [loadTemplates]);
 
   const failed = useCallback((res) => {
     setError(res.error || "Something went wrong.");
@@ -149,6 +156,7 @@ export default function AdminDocuments() {
         <div className="admin-actions" style={{ marginBottom: 20 }}>
           <button className={`btn ${panel === "issue" ? "btn-solid" : "btn-ghost"}`} onClick={() => setPanel(panel === "issue" ? "" : "issue")}>Issue one</button>
           <button className={`btn ${panel === "bulk" ? "btn-solid" : "btn-ghost"}`} onClick={() => setPanel(panel === "bulk" ? "" : "bulk")}>Issue from Excel</button>
+          <button className={`btn ${panel === "templates" ? "btn-solid" : "btn-ghost"}`} onClick={() => setPanel(panel === "templates" ? "" : "templates")}>Templates</button>
           <button className={`btn ${panel === "settings" ? "btn-solid" : "btn-ghost"}`} onClick={() => setPanel(panel === "settings" ? "" : "settings")}>Signature &amp; stamp</button>
         </div>
 
@@ -156,10 +164,13 @@ export default function AdminDocuments() {
         {error && <p className="form-error" role="alert">{error}</p>}
 
         {panel === "issue" && (
-          <IssueForm modes={modes} onIssued={(doc) => { flash(`Issued ${doc.refNo} to ${doc.recipientName}.`); reload(); download(doc); }} onError={failed} />
+          <IssueForm modes={modes} templates={tpl && tpl.templates} onIssued={(doc) => { flash(`Issued ${doc.refNo} to ${doc.recipientName}.`); reload(); download(doc); }} onError={failed} />
         )}
         {panel === "bulk" && (
-          <BulkIssue modes={modes} onDone={(ids, count) => { flash(`Issued ${count} document${count === 1 ? "" : "s"}.`); reload(); }} onError={failed} onZip={downloadSelected} />
+          <BulkIssue modes={modes} templates={tpl && tpl.templates} onDone={(ids, count) => { flash(`Issued ${count} document${count === 1 ? "" : "s"}.`); reload(); }} onError={failed} onZip={downloadSelected} />
+        )}
+        {panel === "templates" && tpl && (
+          <TemplatesPanel data={tpl} onError={failed} onSaved={(msg) => { flash(msg); loadTemplates(); }} />
         )}
         {panel === "settings" && settings && (
           <SettingsPanel settings={settings} onChange={setSettings} onError={failed} onSaved={flash} />
@@ -199,7 +210,7 @@ export default function AdminDocuments() {
               </label>
               <div className="admin-list">
                 {list.documents.map((d) => (
-                  <DocumentRow key={d._id} doc={d} checked={selected.has(d._id)}
+                  <DocumentRow key={d._id} doc={d} checked={selected.has(d._id)} templates={tpl && tpl.templates}
                     hasCertificate={d.type === "offer_letter" && list.documents.some((x) => x.offerLetterId === d._id && x.status === "valid")}
                     onCheck={(on) => setSelected((s) => { const n = new Set(s); if (on) n.add(d._id); else n.delete(d._id); return n; })}
                     onDownload={() => download(d)} onChanged={(msg) => { flash(msg); reload(); }} onError={failed} />
@@ -213,11 +224,11 @@ export default function AdminDocuments() {
   );
 }
 
-function DocumentRow({ doc, checked, hasCertificate, onCheck, onDownload, onChanged, onError }) {
+function DocumentRow({ doc, checked, hasCertificate, templates, onCheck, onDownload, onChanged, onError }) {
   const [open, setOpen] = useState(""); // "" | "certificate" | "revoke"
   const [busy, setBusy] = useState(false);
   // Issue date: the internship's end date once it has passed, otherwise today.
-  const [cert, setCert] = useState({ keyAreas: "", issueDate: doc.endDate < todayIso() ? doc.endDate : todayIso(), endDate: doc.endDate });
+  const [cert, setCert] = useState({ templateId: "", keyAreas: "", issueDate: doc.endDate < todayIso() ? doc.endDate : todayIso(), endDate: doc.endDate });
   const [reason, setReason] = useState("");
   const [copied, setCopied] = useState(false);
 
@@ -261,7 +272,7 @@ function DocumentRow({ doc, checked, hasCertificate, onCheck, onDownload, onChan
           {doc.domain} · {fmt(doc.startDate)} – {fmt(doc.endDate)} ({doc.durationLabel}) · {doc.mode}{doc.college ? ` · ${doc.college}` : ""}
         </span>
         <span className="admin-row-meta">
-          Issued {fmt(doc.issueDate)}{doc.issuedByEmail ? ` by ${doc.issuedByEmail}` : ""} · checked {doc.verifyCount} time{doc.verifyCount === 1 ? "" : "s"}
+          Issued {fmt(doc.issueDate)}{doc.issuedByEmail ? ` by ${doc.issuedByEmail}` : ""}{doc.templateName ? ` · template: ${doc.templateName}` : ""} · checked {doc.verifyCount} time{doc.verifyCount === 1 ? "" : "s"}
           {doc.status === "revoked" && doc.revokeReason ? ` · revoked: ${doc.revokeReason}` : ""}
         </span>
       </div>
@@ -282,7 +293,8 @@ function DocumentRow({ doc, checked, hasCertificate, onCheck, onDownload, onChan
             <Field label="End date (on the certificate)"><input type="date" value={cert.endDate} onChange={(e) => setCert((c) => ({ ...c, endDate: e.target.value }))} /></Field>
             <Field label="Issue date"><input type="date" value={cert.issueDate} onChange={(e) => setCert((c) => ({ ...c, issueDate: e.target.value }))} /></Field>
           </div>
-          <Field label="Key areas covered (one per line)" hint="Leave empty for the standard four points.">
+          <TemplatePicker type="certificate" templates={templates} value={cert.templateId} onChange={(v) => setCert((c) => ({ ...c, templateId: v }))} />
+          <Field label="Key areas covered (one per line)" hint="Leave empty to use the template's key areas.">
             <textarea rows={4} value={cert.keyAreas} onChange={(e) => setCert((c) => ({ ...c, keyAreas: e.target.value }))} />
           </Field>
           <div className="admin-actions">
@@ -306,7 +318,7 @@ function DocumentRow({ doc, checked, hasCertificate, onCheck, onDownload, onChan
   );
 }
 
-function IssueForm({ modes, onIssued, onError }) {
+function IssueForm({ modes, templates, onIssued, onError }) {
   const [form, setForm] = useState({ ...BLANK, issueDate: todayIso() });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -321,7 +333,7 @@ function IssueForm({ modes, onIssued, onError }) {
     setBusy(false);
     if (!res.ok) { setErr(res.error || "Could not issue it."); if (!getAdminToken()) onError(res); return; }
     onIssued(res.document);
-    setForm((f) => ({ ...BLANK, type: f.type, mode: f.mode, issueDate: f.issueDate, domain: f.domain, startDate: f.startDate, endDate: f.endDate }));
+    setForm((f) => ({ ...BLANK, type: f.type, templateId: f.templateId, mode: f.mode, issueDate: f.issueDate, domain: f.domain, startDate: f.startDate, endDate: f.endDate }));
   };
 
   const isOffer = form.type === "offer_letter";
@@ -330,11 +342,12 @@ function IssueForm({ modes, onIssued, onError }) {
       <h3 style={{ margin: "0 0 14px" }}>Issue one</h3>
       <div className="admin-form-grid">
         <Field label="Kind">
-          <select value={form.type} onChange={set("type")}>
+          <select value={form.type} onChange={(e) => setForm((f) => ({ ...f, type: e.target.value, templateId: "" }))}>
             <option value="offer_letter">Offer letter</option>
             <option value="certificate">Certificate of completion</option>
           </select>
         </Field>
+        <TemplatePicker type={form.type} templates={templates} value={form.templateId} onChange={(v) => setForm((f) => ({ ...f, templateId: v }))} />
         <Field label="Full name *"><input required maxLength={120} value={form.recipientName} onChange={set("recipientName")} /></Field>
         <Field label="Email *"><input required type="email" maxLength={191} value={form.recipientEmail} onChange={set("recipientEmail")} /></Field>
         <Field label="College"><input maxLength={150} value={form.college} onChange={set("college")} /></Field>
@@ -351,7 +364,7 @@ function IssueForm({ modes, onIssued, onError }) {
         {isOffer && <Field label="Stipend"><input maxLength={80} value={form.stipend} onChange={set("stipend")} placeholder="Empty = unpaid" /></Field>}
       </div>
       {!isOffer && (
-        <Field label="Key areas covered (one per line)" hint="Leave empty for the standard four points.">
+        <Field label="Key areas covered (one per line)" hint="Leave empty to use the template's key areas.">
           <textarea rows={4} maxLength={2000} value={form.keyAreas} onChange={set("keyAreas")} />
         </Field>
       )}
@@ -363,10 +376,10 @@ function IssueForm({ modes, onIssued, onError }) {
   );
 }
 
-function BulkIssue({ modes, onDone, onError, onZip }) {
+function BulkIssue({ modes, templates, onDone, onError, onZip }) {
   const fileRef = useRef(null);
   const [file, setFile] = useState(null);
-  const [opts, setOpts] = useState({ type: "offer_letter", issueDate: todayIso(), mode: "Online (Remote)" });
+  const [opts, setOpts] = useState({ type: "offer_letter", templateId: "", issueDate: todayIso(), mode: "Online (Remote)" });
   const [check, setCheck] = useState(null);
   const [result, setResult] = useState(null);
   const [busy, setBusy] = useState("");
@@ -436,11 +449,12 @@ function BulkIssue({ modes, onDone, onError, onZip }) {
       </p>
       <div className="admin-form-grid">
         <Field label="Kind">
-          <select value={opts.type} onChange={setOpt("type")}>
+          <select value={opts.type} onChange={(e) => { const next = { ...opts, type: e.target.value, templateId: "" }; setOpts(next); if (file) runCheck(file, next); }}>
             <option value="offer_letter">Offer letters</option>
             <option value="certificate">Certificates</option>
           </select>
         </Field>
+        <TemplatePicker type={opts.type} templates={templates} value={opts.templateId} onChange={(v) => setOpts((o) => ({ ...o, templateId: v }))} />
         <Field label="Issue date"><input type="date" value={opts.issueDate} onChange={setOpt("issueDate")} /></Field>
         <Field label="Mode (if no column)">
           <select value={opts.mode} onChange={setOpt("mode")}>{modes.map((m) => <option key={m}>{m}</option>)}</select>
@@ -557,6 +571,185 @@ function SettingsPanel({ settings, onChange, onError, onSaved }) {
       <div className="admin-actions">
         <button className="btn btn-solid" disabled={!!busy} onClick={() => run("names", () => adminSaveSignatory(names), "Signatory saved.")}>{busy === "names" ? "Saving…" : "Save signatory"}</button>
       </div>
+    </div>
+  );
+}
+
+// ---------- Templates: the wording, per domain ----------
+const KIND_LABEL = { offer_letter: "Offer letter", certificate: "Certificate" };
+const SYNTAX = [
+  ["## Heading", "a section heading"],
+  ["> Text", "a paragraph in larger type (a certificate's opening)"],
+  ["- Item", "a bullet point"],
+  ["1. Item", "a numbered point"],
+  ["**bold**", "bold text inside a line"],
+  ["{name}", "a detail of the document (list below) — a line whose detail is empty is left out"],
+  ["[stipend] Text", "the line only when there is a stipend; [no stipend] Text: only when there is none"],
+  ["[college: text]", "inside a line: the text only when the college is filled in"],
+  ["{key_areas}", "certificates, alone on a line: the key areas as bullets"],
+  ["(empty line)", "space between blocks"],
+];
+
+// The template a document will use, for the "Template" pickers: "" = automatic.
+function TemplatePicker({ type, value, onChange, templates, label = "Template" }) {
+  const mine = (templates || []).filter((t) => t.type === type);
+  return (
+    <Field label={label} hint="Automatic: the template listing the domain, else the default, else the built-in wording.">
+      <select value={value} onChange={(e) => onChange(e.target.value)}>
+        <option value="">Automatic (by domain)</option>
+        {mine.map((t) => <option key={t._id} value={t._id}>{t.name}{t.isDefault ? " (default)" : ""}{t.domains ? ` — ${t.domains}` : ""}</option>)}
+        <option value={`builtin-${type}`}>Built-in wording</option>
+      </select>
+    </Field>
+  );
+}
+
+function TemplatesPanel({ data, onSaved, onError }) {
+  const [editing, setEditing] = useState(null); // the form, or null
+  const [busy, setBusy] = useState("");
+  const [err, setErr] = useState("");
+  const bodyRef = useRef(null);
+  const { templates = [], builtIn = [], placeholders = {} } = data || {};
+
+  const startNew = (from) => {
+    setErr("");
+    setEditing({
+      id: null, type: from.type, name: from.builtIn ? "" : `${from.name} (copy)`, domains: "", title: from.title || "",
+      body: from.body, keyAreas: from.keyAreas || "", isDefault: false,
+    });
+  };
+  const startEdit = (t) => { setErr(""); setEditing({ id: t._id, type: t.type, name: t.name, domains: t.domains, title: t.title, body: t.body, keyAreas: t.keyAreas, isDefault: t.isDefault }); };
+  const set = (k) => (e) => { setErr(""); const v = e.target.type === "checkbox" ? e.target.checked : e.target.value; setEditing((f) => ({ ...f, [k]: v })); };
+
+  const insert = (token) => {
+    const el = bodyRef.current;
+    if (!el) return;
+    const start = el.selectionStart ?? editing.body.length;
+    const end = el.selectionEnd ?? start;
+    const body = editing.body.slice(0, start) + token + editing.body.slice(end);
+    setEditing((f) => ({ ...f, body }));
+    requestAnimationFrame(() => { el.focus(); el.setSelectionRange(start + token.length, start + token.length); });
+  };
+
+  const preview = async () => {
+    setBusy("preview");
+    setErr("");
+    const res = await adminPreviewDocTemplate({ type: editing.type, title: editing.title, body: editing.body, keyAreas: editing.keyAreas });
+    setBusy("");
+    if (!res.ok) { setErr(res.error); if (!getAdminToken()) onError(res); return; }
+    const url = URL.createObjectURL(res.blob);
+    // ("noopener" would make window.open return null even when it opened.)
+    const win = window.open(url, "_blank");
+    if (win) win.opener = null;
+    else saveBlob(res.blob, "Template preview.pdf"); // pop-up blocked
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  };
+  const save = async () => {
+    setBusy("save");
+    setErr("");
+    const { id, ...payload } = editing;
+    const res = await adminSaveDocTemplate(id, payload);
+    setBusy("");
+    if (!res.ok) { setErr(res.error); if (!getAdminToken()) onError(res); return; }
+    setEditing(null);
+    onSaved(`Template "${res.template.name}" saved. New ${KIND_LABEL[res.template.type].toLowerCase()}s use it; issued documents keep their wording.`);
+  };
+  const remove = async (t) => {
+    if (!window.confirm(`Delete the template "${t.name}"? Documents already issued keep their wording; new ones for its domains use the default instead.`)) return;
+    const res = await adminDeleteDocTemplate(t._id);
+    if (!res.ok) { onError(res); return; }
+    onSaved(`Template "${t.name}" deleted.`);
+  };
+
+  if (editing) {
+    const cert = editing.type === "certificate";
+    return (
+      <div className="admin-form">
+        <h3 style={{ margin: "0 0 6px" }}>{editing.id ? `Edit "${editing.name}"` : `New ${KIND_LABEL[editing.type].toLowerCase()} template`}</h3>
+        <p className="form-note" style={{ margin: "0 0 14px" }}>
+          The letterhead, the reference no. and date, the signature and the verification box are added automatically — write only the text in between.
+          Documents already issued never change; a long text simply continues on another page.
+        </p>
+        <div className="admin-form-grid admin-form-grid--2">
+          <Field label="Name *"><input maxLength={80} value={editing.name} onChange={set("name")} placeholder="e.g. Web Development" /></Field>
+          <Field label="Used for these domains" hint="Comma-separated, as written on the documents. Empty: only when chosen, or as the default.">
+            <input maxLength={1000} value={editing.domains} onChange={set("domains")} placeholder="e.g. Web Development, MERN Stack" />
+          </Field>
+          {cert && <Field label="Title at the top"><input maxLength={80} value={editing.title} onChange={set("title")} placeholder="CERTIFICATE OF COMPLETION" /></Field>}
+        </div>
+        <label className="check-row" style={{ margin: "0 0 14px" }}>
+          <input type="checkbox" checked={editing.isDefault} onChange={set("isDefault")} />
+          <span>Default {KIND_LABEL[editing.type].toLowerCase()} template — used for every domain no other template lists</span>
+        </label>
+        <Field label="Text *">
+          <textarea ref={bodyRef} rows={22} value={editing.body} onChange={set("body")} spellCheck="true"
+            style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: ".85rem", lineHeight: 1.6 }} />
+        </Field>
+        <div style={{ margin: "-6px 0 14px" }}>
+          <p className="form-note" style={{ margin: "0 0 6px" }}>Insert a detail at the cursor:</p>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+            {Object.entries(placeholders).filter(([k]) => cert || k !== "key_areas").map(([k, help]) => (
+              <button type="button" key={k} className="btn btn-ghost" style={{ padding: "4px 10px", fontSize: ".78rem" }} title={help} aria-label={`Insert {${k}}: ${help}`} onClick={() => insert(`{${k}}`)}>{`{${k}}`}</button>
+            ))}
+          </div>
+        </div>
+        {cert && (
+          <Field label="Key areas for {key_areas} (one per line)" hint="Used when the certificate itself doesn't list key areas.">
+            <textarea rows={4} maxLength={2000} value={editing.keyAreas} onChange={set("keyAreas")} />
+          </Field>
+        )}
+        <details style={{ margin: "0 0 14px" }}>
+          <summary className="form-note" style={{ cursor: "pointer" }}>How to format the text</summary>
+          <ul className="dash-list">{SYNTAX.map(([k, v]) => <li key={k}><code>{k}</code> — {v}</li>)}</ul>
+        </details>
+        {err && <p className="form-error">{err}</p>}
+        <div className="admin-actions">
+          <button className="btn btn-ghost" disabled={!!busy} onClick={preview}>{busy === "preview" ? "Making preview…" : "Preview PDF"}</button>
+          <button className="btn btn-solid" disabled={!!busy} onClick={save}>{busy === "save" ? "Saving…" : "Save template"}</button>
+          <button className="btn btn-ghost" disabled={!!busy} onClick={() => setEditing(null)}>Cancel</button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="admin-form">
+      <h3 style={{ margin: "0 0 6px" }}>Templates</h3>
+      <p className="form-note" style={{ margin: "0 0 14px" }}>
+        The wording of offer letters and certificates. Give a template the domains it is for; documents for other domains use the default
+        template, or the built-in wording if there is none. Changing a template only affects documents issued afterwards.
+      </p>
+      {["offer_letter", "certificate"].map((type) => (
+        <div key={type} style={{ marginBottom: 18 }}>
+          <b>{KIND_LABEL[type]}s</b>
+          <div className="admin-list" style={{ marginTop: 8 }}>
+            {templates.filter((t) => t.type === type).map((t) => (
+              <div className="admin-row" key={t._id}>
+                <div className="admin-row-main">
+                  <b>{t.name} {t.isDefault && <span className="admin-pill read">default</span>}</b>
+                  <span className="admin-row-meta">{t.domains ? `Domains: ${t.domains}` : t.isDefault ? "Every domain no other template lists" : "No domains — used only when chosen"}</span>
+                </div>
+                <div className="admin-row-actions" style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                  <button className="btn btn-ghost" onClick={() => startEdit(t)}>Edit</button>
+                  <button className="btn btn-ghost" onClick={() => startNew(t)}>Copy</button>
+                  <button className="btn btn-ghost admin-danger" onClick={() => remove(t)}>Delete</button>
+                </div>
+              </div>
+            ))}
+            {builtIn.filter((t) => t.type === type).map((t) => (
+              <div className="admin-row" key={t._id}>
+                <div className="admin-row-main">
+                  <b>{t.name}</b>
+                  <span className="admin-row-meta">Comes with the site; used when no template applies. Copy it to make your own.</span>
+                </div>
+                <div className="admin-row-actions">
+                  <button className="btn btn-solid" onClick={() => startNew(t)}>New template from this</button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      ))}
     </div>
   );
 }

@@ -718,3 +718,23 @@ export async function adminGetDocumentsZip(ids) {
     return { ok: false, error: "Could not download the files" };
   }
 }
+
+// Templates: the wording of offer letters and certificates, per domain.
+export const adminGetDocTemplates = () => adminCall("/admin/documents/templates", {}, "Could not load the templates");
+export const adminSaveDocTemplate = (id, payload) =>
+  adminCall(id ? `/admin/documents/templates/${id}` : "/admin/documents/templates", jsonBody(id ? "PUT" : "POST", payload), "Could not save the template");
+export const adminDeleteDocTemplate = (id) => adminCall(`/admin/documents/templates/${id}`, { method: "DELETE" }, "Could not delete the template");
+// A template filled in with sample details, as a PDF marked "PREVIEW - NOT VALID". Answers { ok, blob }.
+export async function adminPreviewDocTemplate(payload) {
+  try {
+    const res = await authFetch("/admin/documents/templates/preview", { method: "POST", body: JSON.stringify(payload) });
+    if (res.status === 401) adminLogout();
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      return { ok: false, error: data.error || "Could not make the preview" };
+    }
+    return { ok: true, blob: await res.blob() };
+  } catch (e) {
+    return { ok: false, error: "Could not make the preview" };
+  }
+}

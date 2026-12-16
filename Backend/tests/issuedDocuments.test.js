@@ -221,3 +221,95 @@ describe("zip", () => {
     expect(Object.keys(zip.files).filter((n) => n.endsWith(".pdf"))).toHaveLength(3);
   });
 });
+
+describe("templates: each domain's own wording", () => {
+  const save = (body) => asAdmin(request(app).post("/api/admin/documents/templates")).send(body);
+  const rowOf = (id) => prisma.issuedDocument.findUnique({ where: { id } });
+  let ai;
+
+  it("rejects typos in placeholders and misplaced {key_areas}", async () => {
+    const typo = await save({ type: "offer_letter", name: "Bad", body: "Dear {nmae}," });
+    expect(typo.status).toBe(400);
+    expect(typo.body.error).toMatch(/\{nmae\}/);
+    const keys = await save({ type: "certificate", name: "Bad", body: "Areas: {key_areas}" });
+    expect(keys.status).toBe(400);
+    expect((await save({ type: "offer_letter", name: "", body: "x" })).status).toBe(400);
+    const braces = await save({ type: "offer_letter", name: "Bad", body: "Team{college: from {college}}." });
+    expect(braces.status).toBe(400);
+    expect(braces.body.error).toMatch(/\[name: text\]/);
+  });
+
+  it("uses the template listing the document's domain, filled in and frozen into the document", async () => {
+    const res = await save({
+      type: "offer_letter", name: "AI internships", domains: "AI / ML, Data Science",
+      body: "## Welcome {name}\nYou join our **{domain}** team on {start_date}.\n**College:** {college}\n[stipend] Stipend: {stipend}\n[no stipend] This internship is unpaid.\nTeam[college: from {college}].",
+    });
+    expect(res.status).toBe(201);
+    ai = res.body.template;
+    const doc = (await issue(offer({ recipientEmail: "t1@example.com", recipientName: "Tara", domain: "ai / ml", college: "" }))).body.document;
+    expect(doc.templateName).toBe("AI internships");
+    const row = await rowOf(doc._id);
+    const content = JSON.parse(row.content);
+    expect(content.body).toBe("## Welcome Tara\nYou join our **ai / ml** team on 15 December 2026.\nThis internship is unpaid.\nTeam.");
+    expect(doc.intact).toBe(true);
+    // Another domain falls back to the built-in wording.
+    const other = (await issue(offer({ recipientEmail: "t2@example.com", recipientName: "Om", domain: "Cloud" }))).body.document;
+    expect(other.templateName).toBe("Built-in offer letter");
+  });
+
+  it("can't give one domain to two templates of a kind", async () => {
+    const clash = await save({ type: "offer_letter", name: "Data", domains: "data science", body: "Hi {name}" });
+    expect(clash.status).toBe(409);
+  });
+
+  it("a default template catches the other domains; a chosen template wins", async () => {
+    const def = await save({ type: "offer_letter", name: "General", body: "Hello {name}.", isDefault: true });
+    expect(def.status).toBe(201);
+    const d1 = (await issue(offer({ recipientEmail: "t3@example.com", recipientName: "Kiran", domain: "Cloud" }))).body.document;
+    expect(d1.templateName).toBe("General");
+    const d2 = (await issue({ ...offer({ recipientEmail: "t4@example.com", recipientName: "Ravi", domain: "Cloud" }), templateId: ai._id })).body.document;
+    expect(d2.templateName).toBe("AI internships");
+    const wrongKind = await issue({ ...offer({ recipientEmail: "t5@example.com", recipientName: "Ved", domain: "Cloud" }), type: "certificate", templateId: ai._id });
+    expect(wrongKind.status).toBe(400);
+  });
+
+  it("editing or deleting a template never changes an issued document; the wording is signed", async () => {
+    const doc = (await issue(offer({ recipientEmail: "t6@example.com", recipientName: "Neel", domain: "Data Science" }))).body.document;
+    const before = (await rowOf(doc._id)).content;
+    await asAdmin(request(app).put(`/api/admin/documents/templates/${ai._id}`)).send({ type: "offer_letter", name: "AI internships", domains: "AI / ML, Data Science", body: "Changed {name}" });
+    await asAdmin(request(app).delete(`/api/admin/documents/templates/${ai._id}`));
+    const row = await rowOf(doc._id);
+    expect(row.content).toBe(before);
+    expect((await request(app).get(`/api/documents/verify/${doc.verifyCode}`)).body.document.result).toBe("genuine");
+    // Editing the stored wording in the database breaks the signature.
+    await prisma.issuedDocument.update({ where: { id: doc._id }, data: { content: before.replace("Neel", "Someone") } });
+    expect((await request(app).get(`/api/documents/verify/${doc.verifyCode}`)).body.document.result).toBe("tampered");
+  });
+
+  it("certificates use the template's own key areas unless the document gives some", async () => {
+    await save({ type: "certificate", name: "Web cert", domains: "Web Development", title: "Internship Certificate", keyAreas: "HTML\nCSS", body: "> This certifies {name}.\n## Key Areas Covered:\n{key_areas}" });
+    const a = (await issue({ ...offer({ recipientEmail: "c1@example.com", recipientName: "Asha" }), type: "certificate" })).body.document;
+    expect(JSON.parse((await rowOf(a._id)).content)).toEqual({ title: "Internship Certificate", body: "> This certifies Asha.\n## Key Areas Covered:\n- HTML\n- CSS" });
+    const b = (await issue({ ...offer({ recipientEmail: "c2@example.com", recipientName: "Bela" }), type: "certificate", keyAreas: "React" })).body.document;
+    expect(JSON.parse((await rowOf(b._id)).content).body).toMatch(/- React$/);
+  });
+
+  it("previews a template as a PDF marked not valid, without issuing anything", async () => {
+    const count = await prisma.issuedDocument.count();
+    const res = await asAdmin(request(app).post("/api/admin/documents/templates/preview"))
+      .send({ type: "certificate", body: "> Certified {name} in {domain}.", sample: { domain: "AI / ML" } })
+      .buffer(true).parse((r, cb) => { const c = []; r.on("data", (x) => c.push(x)); r.on("end", () => cb(null, Buffer.concat(c))); });
+    expect(res.status).toBe(200);
+    expect(res.headers["content-type"]).toMatch(/pdf/);
+    expect(res.body.slice(0, 5).toString()).toBe("%PDF-");
+    expect(await prisma.issuedDocument.count()).toBe(count);
+    expect((await asAdmin(request(app).post("/api/admin/documents/templates/preview")).send({ type: "certificate", body: "{oops}" })).status).toBe(400);
+  });
+
+  it("lists templates with the built-in ones and the placeholders", async () => {
+    const res = await asAdmin(request(app).get("/api/admin/documents/templates"));
+    expect(res.body.templates.map((t) => t.name)).toEqual(expect.arrayContaining(["General", "Web cert"]));
+    expect(res.body.builtIn).toHaveLength(2);
+    expect(Object.keys(res.body.placeholders)).toContain("a_duration");
+  });
+});

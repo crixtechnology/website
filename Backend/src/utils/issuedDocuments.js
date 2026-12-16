@@ -34,6 +34,7 @@ const { jsPDF } = require("jspdf");
 const QRCode = require("qrcode");
 const { prisma } = require("../db");
 const { COMPANY } = require("./companyInfo");
+const templates = require("./documentTemplates");
 
 const TYPES = ["offer_letter", "certificate"];
 const TYPE_LABELS = { offer_letter: "Offer Letter", certificate: "Certificate of Completion" };
@@ -232,6 +233,8 @@ function canonicalContent(d) {
     d.type, d.refNo, d.verifyCode, normName(d.recipientName), normKey(d.recipientEmail), d.college || "", d.enrollmentNumber || "",
     d.domain, d.position, d.mode, isoDate(d.startDate), isoDate(d.endDate), d.durationLabel, isoDate(d.issueDate),
     d.stipend || "", d.keyAreas || "", d.signatoryName, d.signatoryTitle,
+    // The issued wording; left out for documents issued before templates existed.
+    ...(d.content ? [d.templateName || "", d.content] : []),
   ]);
 }
 const sha256 = (data) => crypto.createHash("sha256").update(data).digest("hex");
@@ -275,8 +278,6 @@ const FOOT_H = 22; // the verification box
 const FOOT_TOP = PAGE_H - 18 - FOOT_H; // its top edge
 const BOTTOM = FOOT_TOP - 7; // text stops here
 const CONT_TOP = 36; // where text starts on a continuation page
-const BODY = 10.5; // body text size (pt)
-const PARA_GAP = 3.6; // after a paragraph (mm)
 const C = { navy: [15, 31, 61], teal: [15, 148, 136], text: [30, 41, 59], muted: [100, 116, 139], rule: [15, 31, 61], soft: [240, 249, 248] };
 
 // jsPDF's Helvetica knows Windows-1252 only.
@@ -298,8 +299,8 @@ class Writer {
     this.y = 0;
   }
   color(c) { this.doc.setTextColor(c[0], c[1], c[2]); }
-  font(style = "normal", size = BODY) { this.doc.setFont("helvetica", style); this.doc.setFontSize(size); }
-  lineH(size = BODY) { return size * 0.3528 * 1.5; }
+  font(style = "normal", size = S.body) { this.doc.setFont("helvetica", style); this.doc.setFontSize(size); }
+  lineH(size = S.body) { return size * 0.3528 * S.lf; }
   // Starts a new page unless `h` mm still fit above the footer.
   ensure(h) {
     if (this.y + h <= BOTTOM) return;
@@ -379,13 +380,13 @@ class Writer {
     return lines;
   }
   // Height a block of text will take (for keeping things together).
-  measure(segments, { size = BODY, width = W } = {}) {
+  measure(segments, { size = S.body, width = W } = {}) {
     return this.layout(segments, size, width * 0.97).length * this.lineH(size);
   }
   // Left-aligned. A paragraph of up to 3 lines stays
   // whole; a longer one never leaves a single line behind or carries one over.
   // keepWith: mm that must follow on the same page (a closing paragraph keeps the signature).
-  rich(segments, { size = BODY, gap = PARA_GAP, x = M, width = W, keepWith = 0 } = {}) {
+  rich(segments, { size = S.body, gap = S.gap, x = M, width = W, keepWith = 0 } = {}) {
     const d = this.doc;
     // Wrapped 3% short of the width: bold may come out a little wider than measured.
     const lines = this.layout(segments, size, width * 0.97);
@@ -414,27 +415,13 @@ class Writer {
     this.y += gap;
   }
   // A section heading, kept on the same page as at least the first `keep` mm after it.
-  heading(text, { size = BODY + 0.5, keep = 0 } = {}) {
+  heading(text, { size = S.body + 0.5, keep = 0 } = {}) {
     const lh = this.lineH(size);
     this.ensure(lh + Math.max(keep, this.lineH() * 2));
     this.font("bold", size);
     this.color(C.navy);
     this.doc.text(pdfText(text), M, this.y);
     this.y += lh + 0.6;
-  }
-  labelValue(label, value, size = BODY) {
-    this.rich([{ text: `${label}: `, bold: true }, { text: value }], { size, gap: 0.6 });
-  }
-  // Each item is kept whole on one page.
-  list(items, { numbered = false, size = BODY } = {}) {
-    items.forEach((item, i) => {
-      this.ensure(this.measure([{ text: item }], { size, width: W - 9 }));
-      this.font("normal", size);
-      this.color(C.text);
-      this.doc.text(numbered ? `${i + 1}.` : "•", M + 2, this.y);
-      this.rich([{ text: item }], { size, gap: 1, x: M + 9, width: W - 9 });
-    });
-    this.y += PARA_GAP - 1;
   }
 }
 
@@ -461,7 +448,7 @@ const SIGNATURE_H = 44;
 function signatureBlock(w, details) {
   const d = w.doc;
   w.ensure(SIGNATURE_H);
-  w.font("normal", BODY);
+  w.font("normal", S.body);
   w.color(C.text);
   d.text("Sincerely,", M, w.y);
   const top = w.y + 2;
@@ -472,7 +459,7 @@ function signatureBlock(w, details) {
   d.setDrawColor(...C.muted);
   d.setLineWidth(0.2);
   d.line(M, w.y - 1.5, M + 52, w.y - 1.5);
-  w.font("bold", BODY);
+  w.font("bold", S.body);
   w.color(C.navy);
   d.text(pdfText(details.signatoryName), M, w.y + 3.5);
   w.font("italic", 10);
@@ -513,104 +500,121 @@ function verificationFooter(doc, details, qrDataUrl) {
   }
 }
 
-function writeOfferLetter(w, d) {
-  const adj = durationAdjective(d.durationLabel);
-  const mw = modeWord(d.mode);
-  w.font("bold", BODY);
-  w.color(C.text);
-  w.doc.text(pdfText(`Ref. No.: ${d.refNo}`), M, w.y);
-  w.doc.text(pdfText(`Date: ${fmtDate(d.issueDate)}`), PAGE_W - M, w.y, { align: "right" });
-  w.y += 10;
-  w.heading(`Dear ${normName(d.recipientName)},`, { size: BODY });
-  w.rich([
-    { text: `We are delighted to offer you ${/^[aeiou8]|^11-|^18-/i.test(adj) ? "an" : "a"} ${adj} ${mw} internship at CRIX Technology in the domain of ` },
-    { text: d.domain, bold: true },
-    { text: ", commencing on " }, { text: fmtDate(d.startDate), bold: true },
-    { text: " and concluding on " }, { text: fmtDate(d.endDate), bold: true },
-    { text: ". Your application stood out to us, and we are confident that your skills, curiosity, and enthusiasm will make a meaningful contribution to our team." },
-  ]);
-  w.heading("Internship Details:");
-  if (d.college) w.labelValue("College", d.college);
-  if (d.enrollmentNumber) w.labelValue("Enrollment No.", d.enrollmentNumber);
-  w.labelValue("Position", d.position);
-  w.labelValue("Duration", d.durationLabel);
-  w.labelValue("Period", `${fmtDate(d.startDate)} to ${fmtDate(d.endDate)}`);
-  w.labelValue("Mode", d.mode);
-  w.y += PARA_GAP;
-  w.heading("Internship Overview:");
-  w.rich([{ text: `${mw === "online" ? "Conducted entirely online, this" : "This"} internship gives you the opportunity to work closely with our experienced mentors on real-world projects. You will apply your knowledge to practical, hands-on tasks while building industry-relevant skills and the professional confidence to take into your career.` }]);
-  w.heading("Internship Objectives:");
-  w.list([
-    "Gain hands-on experience in your assigned domain using relevant tools and frameworks.",
-    "Work on real projects and tasks under the guidance of our mentors.",
-    "Collaborate with the team to strengthen your problem-solving and technical skills.",
-    "Attend training sessions and workshops on industry best practices.",
-  ], { numbered: true });
-  w.heading("Expectations:");
-  w.list([
-    "Participate actively and sincerely in all sessions and assigned tasks.",
-    "Adhere to the program guidelines, schedules, and code of conduct.",
-    "Maintain professionalism, discipline, and a willingness to learn.",
-  ]);
-  w.heading("Compensation:");
-  if (d.stipend) {
-    w.rich([{ text: "This internship carries a stipend of " }, { text: d.stipend, bold: true }, { text: ", paid as per company policy. It also offers hands-on experience, exposure to live projects, mentorship from practitioners in your assigned domain, and a Certificate of Completion awarded upon successful completion of the program." }]);
-  } else {
-    w.rich([{ text: "While this internship is unpaid, it offers significant professional value - hands-on experience, exposure to live projects, mentorship from practitioners in your assigned domain, and a Certificate of Completion awarded upon successful completion of the program." }]);
+// The body of a document, from its filled-in template (utils/documentTemplates.js):
+//   "## x" heading · "> x" larger paragraph · "- x" / "• x" bullet · "1. x"
+//   numbered · "" space · anything else a line; "**x**" bold inside a line.
+const toSegments = (text) => String(text).split("**").map((t, i) => ({ text: t, bold: i % 2 === 1 })).filter((s) => s.text);
+
+function parseBody(body) {
+  const blocks = [];
+  for (const raw of String(body || "").split("\n")) {
+    const line = raw.trim();
+    let m;
+    if (!line) { if (blocks.length && blocks[blocks.length - 1].kind !== "gap") blocks.push({ kind: "gap" }); continue; }
+    if ((m = /^##\s*(.*)$/.exec(line))) blocks.push({ kind: "heading", text: m[1] });
+    else if ((m = /^>\s*(.*)$/.exec(line))) blocks.push({ kind: "lead", text: m[1] });
+    else if ((m = /^[-•]\s+(.*)$/.exec(line))) blocks.push({ kind: "bullet", text: m[1] });
+    else if ((m = /^(\d{1,2})[.)]\s+(.*)$/.exec(line))) blocks.push({ kind: "num", n: m[1], text: m[2] });
+    else blocks.push({ kind: "line", text: line });
   }
-  w.heading("Confirmation of Acceptance:");
-  w.rich([{ text: "To confirm your acceptance, please reply with a signed soft copy of this letter " }, { text: "within 7 days of receipt", bold: true }, { text: ", along with proof of enrolment in an educational institution (if applicable)." }]);
-  w.rich([{ text: `We look forward to welcoming you to our team. For any questions, contact us at ${COMPANY.email}.` }], { gap: 6, keepWith: SIGNATURE_H });
-  signatureBlock(w, d);
+  while (blocks.length && blocks[blocks.length - 1].kind === "gap") blocks.pop();
+  return blocks;
 }
 
-const DEFAULT_KEY_AREAS = [
-  "Hands-on work in the assigned domain using industry-standard tools and frameworks.",
-  "Building and testing practical projects under the guidance of mentors.",
-  "Problem-solving, debugging and following professional development practices.",
-  "Collaboration, communication and version control with Git/GitHub.",
-];
-const keyAreaList = (text) => String(text || "").split(/\r?\n/).map((s) => s.replace(/^[\s•\-*\d.)]+/, "").trim()).filter(Boolean);
+function renderBody(w, body) {
+  const blocks = parseBody(body);
+  const lastText = blocks.length - 1;
+  blocks.forEach((b, i) => {
+    const prev = blocks[i - 1];
+    // The last block keeps the signature on its page.
+    const keepWith = i === lastText ? SIGNATURE_H : 0;
+    if (b.kind === "gap") { w.y += S.gap; return; }
+    if (b.kind === "heading") {
+      if (prev && prev.kind !== "gap") w.y += S.gap * 0.5;
+      w.heading(b.text.replace(/\*\*/g, ""));
+      return;
+    }
+    if (b.kind === "lead") { w.rich(toSegments(b.text), { size: S.lead, gap: 0.8, keepWith }); return; }
+    if (b.kind === "bullet" || b.kind === "num") {
+      const segs = toSegments(b.text);
+      const h = w.measure(segs, { width: W - 9 });
+      w.ensure(h + (keepWith ? keepWith + S.gap : 0));
+      w.font("normal", S.body);
+      w.color(C.text);
+      w.doc.text(b.kind === "num" ? `${b.n}.` : "•", M + 2, w.y);
+      w.rich(segs, { gap: 0.6, x: M + 9, width: W - 9 });
+      return;
+    }
+    w.rich(toSegments(b.text), { gap: 0.6, keepWith });
+  });
+}
 
-function writeCertificate(w, d) {
+// Fixed parts around the body: the reference no. and date (and, for a
+// certificate, its title), then the body, then the signature block.
+function writeDocument(w, d, content) {
   const doc = w.doc;
-  w.y += 4;
-  w.font("bold", 22);
-  w.color(C.navy);
-  doc.text("CERTIFICATE OF COMPLETION", PAGE_W / 2, w.y + 4, { align: "center" });
-  doc.setDrawColor(...C.teal);
-  doc.setLineWidth(0.8);
-  doc.line(PAGE_W / 2 - 30, w.y + 8, PAGE_W / 2 + 30, w.y + 8);
-  w.y += 20;
-  w.font("normal", BODY);
+  const title = content.title || (d.type === "certificate" ? "CERTIFICATE OF COMPLETION" : "");
+  if (title) {
+    const size = d.type === "certificate" ? 22 : 16;
+    w.y += 4;
+    w.font("bold", size);
+    w.color(C.navy);
+    doc.text(pdfText(title), PAGE_W / 2, w.y + 4, { align: "center", maxWidth: W });
+    doc.setDrawColor(...C.teal);
+    doc.setLineWidth(0.8);
+    doc.line(PAGE_W / 2 - 30, w.y + 8, PAGE_W / 2 + 30, w.y + 8);
+    w.y += d.type === "certificate" ? 20 : 17;
+  }
+  const certificate = d.type === "certificate";
+  w.font(certificate ? "normal" : "bold", S.body);
   w.color(C.text);
-  doc.text(pdfText(`Certificate No.: ${d.refNo}`), M, w.y);
+  doc.text(pdfText(`${certificate ? "Certificate No." : "Ref. No."}: ${d.refNo}`), M, w.y);
   doc.text(pdfText(`Date: ${fmtDate(d.issueDate)}`), PAGE_W - M, w.y, { align: "right" });
-  w.y += 12;
-  const adj = durationAdjective(d.durationLabel);
-  const segs = [{ text: "This is to certify that " }, { text: normName(d.recipientName), bold: true }];
-  if (d.college) segs.push({ text: ", a student of " }, { text: d.college, bold: true });
-  if (d.enrollmentNumber) segs.push({ text: ", bearing Enrollment No. " }, { text: d.enrollmentNumber, bold: true });
-  segs.push(
-    { text: `, has successfully completed ${/^[aeiou8]|^11-|^18-/i.test(adj) ? "an" : "a"} ${adj} ${modeWord(d.mode)} internship at CRIX Technology in the domain of ` },
-    { text: d.domain, bold: true }, { text: ", from " }, { text: fmtDate(d.startDate), bold: true }, { text: " to " }, { text: fmtDate(d.endDate), bold: true }, { text: "." },
-  );
-  w.rich(segs, { size: 12, gap: 6 });
-  w.heading("Internship Details:");
-  w.labelValue("Position", d.position);
-  w.labelValue("Duration", d.durationLabel);
-  w.labelValue("Mode", d.mode);
-  w.labelValue("Period", `${fmtDate(d.startDate)} to ${fmtDate(d.endDate)}`);
-  w.y += PARA_GAP;
-  w.heading("Key Areas Covered:");
-  const areas = keyAreaList(d.keyAreas);
-  w.list(areas.length ? areas : DEFAULT_KEY_AREAS);
-  w.rich([{ text: "During the internship, they demonstrated strong dedication, professionalism, discipline, and a keen willingness to learn, consistently meeting program expectations and contributing meaningfully to assigned projects." }]);
-  w.rich([{ text: "We congratulate them on this achievement and wish them continued success in their future endeavors." }], { gap: 8, keepWith: SIGNATURE_H });
+  w.y += S.gap * 2.8;
+  renderBody(w, content.body);
+  w.y += S.gap * 1.6;
   signatureBlock(w, d);
 }
 
-async function buildPdf(details, settings) {
+// For template previews: across every page, so a preview can't pass as a document.
+function previewMark(doc) {
+  for (let p = 1; p <= doc.getNumberOfPages(); p++) {
+    doc.setPage(p);
+    // See-through, so the text underneath stays readable.
+    doc.setGState(new doc.GState({ opacity: 0.18 }));
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(44);
+    doc.setTextColor(192, 57, 43);
+    doc.text("PREVIEW - NOT VALID", PAGE_W / 2, PAGE_H / 2 + 20, { align: "center", angle: 35 });
+    doc.setGState(new doc.GState({ opacity: 1 }));
+  }
+}
+
+// Spacing levels, most comfortable first. A document uses the first level that
+// gives it its fewest pages: a letter that only just spills onto a second page
+// is set a little tighter to fit on one; one that needs two (or more) pages
+// anyway keeps the comfortable spacing. Never smaller than 9.6 pt.
+const STYLES = [
+  { body: 10.5, lead: 12, lf: 1.5, gap: 3.6 },
+  { body: 10.2, lead: 11.6, lf: 1.44, gap: 3.1 },
+  { body: 9.9, lead: 11.2, lf: 1.38, gap: 2.6 },
+  { body: 9.6, lead: 10.8, lf: 1.32, gap: 2.2 },
+];
+// The level being laid out. Set and used only inside renderOnce(), which runs
+// start to finish without awaiting, so two documents can't mix levels.
+let S = STYLES[0];
+
+// `draft`: only to count pages — no images, QR, metadata or encryption, which
+// don't move any text but make up most of the time.
+function renderOnce(details, settings, content, qr, style, { preview = false, draft = false } = {}) {
+  S = style;
+  if (draft) {
+    const doc = new jsPDF({ unit: "mm", format: "a4" });
+    const w = new Writer(doc, { logo: null, signature: null, stamp: null }, details);
+    letterhead(w);
+    writeDocument(w, details, content);
+    return { pages: doc.getNumberOfPages() };
+  }
   const ownerPassword = crypto.randomBytes(24).toString("base64");
   const doc = new jsPDF({
     unit: "mm",
@@ -627,17 +631,28 @@ async function buildPdf(details, settings) {
     creator: "Crix Technology document registry",
   });
   doc.setCreationDate(new Date());
-  const assets = {
-    logo: bundledImage("logo.png", "PNG"),
-    signature: settings.signature,
-    stamp: settings.stamp,
-  };
+  const assets = { logo: bundledImage("logo.png", "PNG"), signature: settings.signature, stamp: settings.stamp };
   const w = new Writer(doc, assets, details);
   letterhead(w);
-  if (details.type === "offer_letter") writeOfferLetter(w, details);
-  else writeCertificate(w, details);
-  const qr = await QRCode.toDataURL(verifyUrl(details.verifyCode), { errorCorrectionLevel: "M", margin: 1, width: 240 });
+  writeDocument(w, details, content);
   verificationFooter(doc, details, qr);
+  if (preview) previewMark(doc);
+  return { doc, pages: doc.getNumberOfPages() };
+}
+
+// details.content: the filled-in template, { title, body } (or its JSON).
+async function buildPdf(details, settings, options = {}) {
+  const content = typeof details.content === "string" ? JSON.parse(details.content) : details.content;
+  const qr = await QRCode.toDataURL(verifyUrl(details.verifyCode), { errorCorrectionLevel: "M", margin: 1, width: 240 });
+  // Count the pages at each level with quick drafts, then draw the real PDF once.
+  let best = null;
+  for (const style of STYLES) {
+    const r = renderOnce(details, settings, content, qr, style, { draft: true });
+    if (!best || r.pages < best.pages) best = { style, pages: r.pages };
+    if (r.pages === 1) break;
+  }
+  const { doc } = renderOnce(details, settings, content, qr, best.style, options);
+  S = STYLES[0];
   return Buffer.from(doc.output("arraybuffer"));
 }
 
@@ -700,6 +715,27 @@ async function findDuplicate(v, db = prisma) {
 
 // Issues one document: number, code, PDF, signature, row — all or nothing.
 // Returns { document } or { error, status, duplicate }.
+// The {placeholder} values of utils/documentTemplates.js for one document.
+function placeholderValues(v) {
+  const adj = durationAdjective(v.durationLabel);
+  return {
+    name: normName(v.recipientName),
+    college: v.college || "",
+    enrollment_no: v.enrollmentNumber || "",
+    domain: v.domain,
+    position: v.position,
+    mode: v.mode,
+    mode_word: modeWord(v.mode),
+    duration: v.durationLabel,
+    a_duration: `${/^[aeiou8]|^11-|^18-/i.test(adj) ? "an" : "a"} ${adj}`,
+    start_date: fmtDate(v.startDate),
+    end_date: fmtDate(v.endDate),
+    issue_date: fmtDate(v.issueDate),
+    stipend: v.type === "offer_letter" ? v.stipend || "" : "",
+    company_email: COMPANY.email,
+  };
+}
+
 async function issueDocument(input, { admin, offerLetterId = null } = {}) {
   const { value: v, errors } = validateInput(input);
   if (errors.length) return { error: errors.join(" "), status: 400 };
@@ -711,6 +747,9 @@ async function issueDocument(input, { admin, offerLetterId = null } = {}) {
       error: `Already issued: ${dup.refNo} to ${dup.recipientName} (${dup.recipientEmail}). Revoke that one first if it needs replacing.`,
     };
   }
+  const picked = await templates.pickTemplate(v.type, v.domain, input.templateId);
+  if (picked.error) return { error: picked.error, status: 400 };
+  const filled = templates.fillTemplate(picked.template, placeholderValues(v), v.keyAreas);
   const settings = await getDocumentSettings();
   const user = await prisma.user.findUnique({ where: { email: v.recipientEmail }, select: { id: true } });
   const name = counterName(v.type);
@@ -731,6 +770,8 @@ async function issueDocument(input, { admin, offerLetterId = null } = {}) {
           verifyCode: generateVerifyCode(),
           signatoryName: settings.signatoryName,
           signatoryTitle: settings.signatoryTitle,
+          templateName: picked.template.name,
+          content: JSON.stringify(filled),
         };
         const pdf = await buildPdf(details, settings);
         const pdfSha256 = sha256(pdf);
@@ -770,6 +811,36 @@ async function issueDocument(input, { admin, offerLetterId = null } = {}) {
   return { error: "Could not number the document — please try again.", status: 503 };
 }
 
+// A template (saved or being edited) filled in with sample details, as a PDF
+// marked "PREVIEW - NOT VALID". `sample`: optional overrides of the details.
+async function previewPdf(templateInput, sample = {}) {
+  const t = templates.validateTemplate(templateInput, { requireName: false });
+  if (t.error) return { error: t.error };
+  const { value: v, errors } = validateInput({
+    type: t.value.type,
+    recipientName: "Riya Sharma",
+    recipientEmail: "riya@example.com",
+    college: "ABC Institute of Technology",
+    enrollmentNumber: "220090107001",
+    domain: "Web Development",
+    startDate: "2027-01-01",
+    endDate: "2027-03-31",
+    stipend: "",
+    ...Object.fromEntries(Object.entries(sample || {}).filter(([, x]) => typeof x === "string")),
+  });
+  if (errors.length) return { error: errors.join(" ") };
+  const settings = await getDocumentSettings();
+  const details = {
+    ...v,
+    refNo: formatRefNo(v.type, 0, v.issueDate).replace(/0+$/, "PREVIEW"),
+    verifyCode: "0000000000",
+    signatoryName: settings.signatoryName,
+    signatoryTitle: settings.signatoryTitle,
+    content: templates.fillTemplate(t.value, placeholderValues(v), v.keyAreas),
+  };
+  return { pdf: await buildPdf(details, settings, { preview: true }) };
+}
+
 async function catchUpCounter(type) {
   const [row] = await prisma.$queryRaw`SELECT COALESCE(MAX(serial), 0) AS top FROM issued_documents WHERE type = ${type}`;
   await prisma.$executeRaw`UPDATE counters SET seq = GREATEST(seq, ${Number(row.top) || 0}) WHERE name = ${counterName(type)}`;
@@ -781,7 +852,7 @@ const ADMIN_SELECT = {
   id: true, type: true, refNo: true, serial: true, verifyCode: true, recipientName: true, recipientEmail: true, userId: true,
   college: true, enrollmentNumber: true, domain: true, position: true, mode: true, startDate: true, endDate: true,
   durationLabel: true, issueDate: true, stipend: true, keyAreas: true, signatoryName: true, signatoryTitle: true,
-  offerLetterId: true, contentHash: true, pdfSha256: true, signature: true, status: true, revokedAt: true, revokeReason: true,
+  offerLetterId: true, templateName: true, content: true, contentHash: true, pdfSha256: true, signature: true, status: true, revokedAt: true, revokeReason: true,
   issuedByEmail: true, emailedAt: true, verifyCount: true, lastVerifiedAt: true, createdAt: true,
 };
 
@@ -810,6 +881,7 @@ function adminView(row) {
     signatoryName: row.signatoryName,
     signatoryTitle: row.signatoryTitle,
     offerLetterId: row.offerLetterId,
+    templateName: row.templateName,
     pdfSha256: row.pdfSha256,
     intact: recordIntact(row),
     status: row.status,
@@ -854,7 +926,7 @@ function verifyView(row) {
 const fileName = (row) => `${row.type === "offer_letter" ? "Offer Letter" : "Certificate"} - ${normName(row.recipientName).replace(/[^A-Za-z0-9 .-]/g, "")} - ${row.refNo.replace(/\//g, "-")}.pdf`;
 
 module.exports = {
-  TYPES, TYPE_LABELS, MODES, DEFAULT_KEY_AREAS,
+  TYPES, TYPE_LABELS, MODES, DEFAULT_KEY_AREAS: templates.DEFAULT_KEY_AREAS, previewPdf, placeholderValues,
   ADMIN_SELECT,
   siteUrl, verifyUrl,
   getDocumentSettings, saveSignatory, saveImage, resetImage, parseImage,

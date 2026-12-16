@@ -1051,6 +1051,12 @@ model IssuedDocument {
   keyAreas         String               @default("") @db.VarChar(2000)
   signatoryName    String               @db.VarChar(80)
   signatoryTitle   String               @db.VarChar(80)
+  // The wording it was issued with: the template (utils/documentTemplates.js)
+  // with this person's details filled in, frozen — editing the template later
+  // never changes an issued document. JSON { title, body }; covered by the
+  // signature. Null only for documents issued before templates existed.
+  templateName     String               @default("") @db.VarChar(80)
+  content          String?              @db.Text
   // A certificate issued from an offer letter points back at it.
   offerLetterId    String?
   offerLetter      IssuedDocument?      @relation("OfferCertificate", fields: [offerLetterId], references: [id], onDelete: SetNull)
@@ -1075,4 +1081,27 @@ model IssuedDocument {
   @@index([userId])
   @@index([type, createdAt])
   @@map("issued_documents")
+}
+
+// The wording of offer letters and certificates, editable in Admin → Letters &
+// certificates → Templates, so each domain can have its own. A template is
+// picked by the document's domain (`domains`, comma-separated), else the kind's
+// default, else the built-in wording in utils/documentTemplates.js. Its text is
+// copied into each document when it is issued (IssuedDocument.content).
+model DocumentTemplate {
+  id        String             @id @default(cuid())
+  type      IssuedDocumentType
+  name      String             @db.VarChar(80)
+  domains   String             @default("") @db.VarChar(1000)
+  // Certificates: the heading printed at the top ("CERTIFICATE OF COMPLETION").
+  title     String             @default("") @db.VarChar(80)
+  body      String             @db.Text
+  // Certificates: the {key_areas} list when a document doesn't give its own.
+  keyAreas  String             @default("") @db.VarChar(2000)
+  isDefault Boolean            @default(false)
+  createdAt DateTime           @default(now())
+  updatedAt DateTime           @updatedAt
+
+  @@unique([type, name])
+  @@map("document_templates")
 }

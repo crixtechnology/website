@@ -11,6 +11,8 @@
 //   GET    /admin/documents/:id/pdf            the issued file, exactly as issued
 //   POST   /admin/documents/zip                several issued files in one .zip
 //   GET/PUT /admin/documents/settings          signatory, signature and stamp
+//   GET/POST /admin/documents/templates, PUT/DELETE …/:id   the wording, per domain
+//   POST   /admin/documents/templates/preview  a template filled with sample details
 //   PUT/DELETE /admin/documents/settings/:which, POST …/:which/reset
 //
 // Public (no login, rate limited):
@@ -22,6 +24,7 @@ const { prisma } = require("../db");
 const { requireAdmin } = require("../middleware/requireAdmin");
 const { readSpreadsheet } = require("../utils/spreadsheet");
 const docs = require("../utils/issuedDocuments");
+const templates = require("../utils/documentTemplates");
 
 const router = express.Router();
 
@@ -143,8 +146,65 @@ router.post("/admin/documents/settings/:which/reset", requireAdmin, async (req, 
   }
 });
 
+// ---- templates: the wording of offer letters and certificates ----
+router.get("/admin/documents/templates", requireAdmin, async (req, res, next) => {
+  try {
+    res.json({
+      ok: true,
+      templates: await templates.listTemplates(),
+      builtIn: docs.TYPES.map(templates.builtInView),
+      placeholders: templates.PLACEHOLDERS,
+    });
+  } catch (e) {
+    next(e);
+  }
+});
+
+router.post("/admin/documents/templates/preview", requireAdmin, async (req, res, next) => {
+  try {
+    const b = req.body || {};
+    const r = await docs.previewPdf(b, b.sample);
+    if (r.error) return res.status(400).json({ ok: false, error: r.error });
+    res.set({ "Content-Type": "application/pdf", "Content-Disposition": 'inline; filename="Template preview.pdf"', "Cache-Control": "no-store" });
+    res.send(r.pdf);
+  } catch (e) {
+    next(e);
+  }
+});
+
+router.post("/admin/documents/templates", requireAdmin, async (req, res, next) => {
+  try {
+    const r = await templates.saveTemplate(req.body || {});
+    if (r.error) return res.status(r.status || 400).json({ ok: false, error: r.error });
+    res.status(201).json({ ok: true, template: r.template });
+  } catch (e) {
+    next(e);
+  }
+});
+
+router.put("/admin/documents/templates/:id", requireAdmin, async (req, res, next) => {
+  try {
+    const r = await templates.saveTemplate(req.body || {}, req.params.id);
+    if (r.error) return res.status(r.status || 400).json({ ok: false, error: r.error });
+    res.json({ ok: true, template: r.template });
+  } catch (e) {
+    next(e);
+  }
+});
+
+// Documents already issued keep their wording; only new ones are affected.
+router.delete("/admin/documents/templates/:id", requireAdmin, async (req, res, next) => {
+  try {
+    const r = await templates.deleteTemplate(req.params.id);
+    if (r.error) return res.status(r.status || 400).json({ ok: false, error: r.error });
+    res.json({ ok: true });
+  } catch (e) {
+    next(e);
+  }
+});
+
 // ---- issue one ----
-const FORM_FIELDS = ["type", "recipientName", "recipientEmail", "college", "enrollmentNumber", "domain", "position", "mode", "startDate", "endDate", "durationLabel", "issueDate", "stipend", "keyAreas"];
+const FORM_FIELDS = ["type", "templateId", "recipientName", "recipientEmail", "college", "enrollmentNumber", "domain", "position", "mode", "startDate", "endDate", "durationLabel", "issueDate", "stipend", "keyAreas"];
 const pick = (body) => Object.fromEntries(FORM_FIELDS.map((k) => [k, typeof body[k] === "string" ? body[k] : ""]));
 
 function sendIssueResult(res, r) {
@@ -184,6 +244,7 @@ router.post("/admin/documents/:id/certificate", requireAdmin, async (req, res, n
       durationLabel: text(b.durationLabel) || (text(b.endDate) ? "" : offer.durationLabel),
       issueDate: text(b.issueDate),
       keyAreas: text(b.keyAreas),
+      templateId: text(b.templateId),
     };
     sendIssueResult(res, await docs.issueDocument(input, { admin: req.admin, offerLetterId: offer.id }));
   } catch (e) {
@@ -314,7 +375,7 @@ function parseBulkOptions(raw) {
   if (!docs.TYPES.includes(o.type)) return { error: "Choose offer letters or certificates." };
   const from = Number.isInteger(o.from) && o.from >= 0 ? o.from : 0;
   const to = Number.isInteger(o.to) && o.to > from ? o.to : MAX_SHEET_ROWS;
-  return { type: o.type, commit: o.commit === true, issueDate: text(o.issueDate), mode: text(o.mode), from, to };
+  return { type: o.type, commit: o.commit === true, issueDate: text(o.issueDate), mode: text(o.mode), templateId: text(o.templateId), from, to };
 }
 
 router.post(
@@ -344,7 +405,7 @@ router.post(
       const seen = new Map();
       const checked = [];
       for (const cells of rows.slice(1)) {
-        const input = { type: opts.type, issueDate: opts.issueDate, mode: opts.mode };
+        const input = { type: opts.type, issueDate: opts.issueDate, mode: opts.mode, templateId: opts.templateId };
         for (const [field, at] of Object.entries(cols)) {
           const v = cells[at] || "";
           if (v) input[field] = v;
