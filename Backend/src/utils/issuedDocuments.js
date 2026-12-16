@@ -258,12 +258,25 @@ function recordIntact(row) {
 
 // ---------------------------------------------------------------------------
 // The PDF.
+// A4, laid out to print safely: printers can't print the outer ~5 mm of a
+// sheet and "fit to page" scaling shrinks the edges further, so nothing here
+// comes closer than 12 mm to any edge (the border), text keeps 24 mm, and the
+// verification box at the foot of each page ends 18 mm above the bottom edge.
+// The text is spaced for reading, not squeezed onto one page: when it runs
+// over, it continues on a second page with its own header and footer, and a
+// heading, a list item, the start of a paragraph or the signature is never
+// left split across the break.
 const PAGE_W = 210;
 const PAGE_H = 297;
-const M = 22; // text margin
+const EDGE = 12; // outer border, from the paper's edge
+const M = 24; // text margin
 const W = PAGE_W - M * 2;
-const BOTTOM = PAGE_H - 35; // above the verification footer
-const BODY = 9.8; // body text size (pt)
+const FOOT_H = 22; // the verification box
+const FOOT_TOP = PAGE_H - 18 - FOOT_H; // its top edge
+const BOTTOM = FOOT_TOP - 7; // text stops here
+const CONT_TOP = 36; // where text starts on a continuation page
+const BODY = 10.5; // body text size (pt)
+const PARA_GAP = 3.6; // after a paragraph (mm)
 const C = { navy: [15, 31, 61], teal: [15, 148, 136], text: [30, 41, 59], muted: [100, 116, 139], rule: [15, 31, 61], soft: [240, 249, 248] };
 
 // jsPDF's Helvetica knows Windows-1252 only.
@@ -278,39 +291,70 @@ function pdfText(s) {
 }
 
 class Writer {
-  constructor(doc, assets) {
+  constructor(doc, assets, details) {
     this.doc = doc;
     this.assets = assets;
+    this.details = details;
     this.y = 0;
   }
   color(c) { this.doc.setTextColor(c[0], c[1], c[2]); }
   font(style = "normal", size = BODY) { this.doc.setFont("helvetica", style); this.doc.setFontSize(size); }
-  lineH(size = BODY) { return size * 0.3528 * 1.3; }
+  lineH(size = BODY) { return size * 0.3528 * 1.5; }
+  // Starts a new page unless `h` mm still fit above the footer.
   ensure(h) {
     if (this.y + h <= BOTTOM) return;
     this.doc.addPage();
     this.frame();
-    this.y = 26;
+    this.continuationHeader();
+    this.y = CONT_TOP;
   }
   frame() {
     const d = this.doc;
     d.setDrawColor(...C.navy);
     d.setLineWidth(0.6);
-    d.rect(10, 10, PAGE_W - 20, PAGE_H - 20);
+    d.rect(EDGE, EDGE, PAGE_W - EDGE * 2, PAGE_H - EDGE * 2);
     d.setDrawColor(...C.teal);
     d.setLineWidth(0.2);
-    d.rect(12, 12, PAGE_W - 24, PAGE_H - 24);
+    d.rect(EDGE + 2, EDGE + 2, PAGE_W - (EDGE + 2) * 2, PAGE_H - (EDGE + 2) * 2);
   }
-  // segments: [{ text, bold }] — wrapped across segments.
-  // A segment that doesn't start with a space continues the previous word
-  // ("Development" + ", commencing" keeps the comma against the word).
-  rich(segments, { size = BODY, gap = 2.4, x = M, width = W } = {}) {
+  // Page 2 onwards: who it is from and which document, so a loose page is still identifiable.
+  continuationHeader() {
     const d = this.doc;
-    const words = []; // each word: { pieces: [{ text, bold }], space }
+    this.font("bold", 9);
+    this.color(C.navy);
+    d.text("CRIX Technology Pvt. Ltd.", M, 24);
+    this.font("normal", 9);
+    this.color(C.muted);
+    d.text(pdfText(`${TYPE_LABELS[this.details.type]}  |  ${this.details.refNo}  |  continued`), PAGE_W - M, 24, { align: "right" });
+    d.setDrawColor(...C.rule);
+    d.setLineWidth(0.3);
+    d.line(M, 27, PAGE_W - M, 27);
+  }
+  // One line of mixed regular/bold text as ONE PDF text object: the font is
+  // switched inside it and the viewer (or printer) advances past each piece
+  // with its own glyph widths. Placing each bold piece at a width measured
+  // here instead goes wrong in real viewers — Chrome and Acrobat draw bold
+  // Helvetica ~2% wider than jsPDF's tables, which swallowed the space after a
+  // long bold name.
+  writeRuns(runs, x, y, size, color) {
+    const d = this.doc;
+    const k = d.internal.scaleFactor;
+    const id = (bold) => d.internal.getFont("helvetica", bold ? "bold" : "normal").id;
+    const esc = (t) => t.replace(/\\/g, "\\\\").replace(/\(/g, "\\(").replace(/\)/g, "\\)");
+    const ops = ["BT", `${(color[0] / 255).toFixed(3)} ${(color[1] / 255).toFixed(3)} ${(color[2] / 255).toFixed(3)} rg`,
+      `${(x * k).toFixed(2)} ${((PAGE_H - y) * k).toFixed(2)} Td`];
+    for (const r of runs) ops.push(`/${id(r.bold)} ${size} Tf`, `(${esc(r.text)}) Tj`);
+    ops.push("ET");
+    d.internal.write(ops.join(" "));
+  }
+  // segments: [{ text, bold }] -> lines of words. A segment that doesn't start
+  // with a space continues the previous word ("Development" + ", commencing").
+  layout(segments, size, width) {
+    const d = this.doc;
+    const words = [];
     let joinNext = false;
     for (const seg of segments) {
-      const parts = pdfText(seg.text).split(/(\s+)/);
-      for (const p of parts) {
+      for (const p of pdfText(seg.text).split(/(\s+)/)) {
         if (!p) continue;
         if (/^\s+$/.test(p)) { joinNext = false; continue; }
         const piece = { text: p, bold: !!seg.bold };
@@ -327,22 +371,33 @@ class Writer {
     let lineW = 0;
     for (const w of words) {
       const ww = w.pieces.reduce((t, pc) => t + pieceW(pc), 0);
-      const add = (line.length ? spaceW : 0) + ww;
-      if (line.length && lineW + add > width) { lines.push({ words: line, width: lineW }); line = []; lineW = 0; }
+      if (line.length && lineW + spaceW + ww > width) { lines.push(line); line = []; lineW = 0; }
       lineW += (line.length ? spaceW : 0) + ww;
-      line.push({ ...w, w: ww });
+      line.push(w);
     }
-    if (line.length) lines.push({ words: line, width: lineW, last: true });
+    if (line.length) lines.push(line);
+    return lines;
+  }
+  // Height a block of text will take (for keeping things together).
+  measure(segments, { size = BODY, width = W } = {}) {
+    return this.layout(segments, size, width * 0.97).length * this.lineH(size);
+  }
+  // Left-aligned. A paragraph of up to 3 lines stays
+  // whole; a longer one never leaves a single line behind or carries one over.
+  // keepWith: mm that must follow on the same page (a closing paragraph keeps the signature).
+  rich(segments, { size = BODY, gap = PARA_GAP, x = M, width = W, keepWith = 0 } = {}) {
+    const d = this.doc;
+    // Wrapped 3% short of the width: bold may come out a little wider than measured.
+    const lines = this.layout(segments, size, width * 0.97);
     const lh = this.lineH(size);
-    this.color(C.text);
-    // Each line is drawn as a few runs of same-style text (one text call per
-    // run), so PDF viewers lay the spaces out themselves; only the start of a
-    // run is placed by measurement. Left-aligned: justifying would mean placing
-    // every word by hand, which viewers with other font metrics render unevenly.
-    lines.forEach((ln) => {
-      this.ensure(lh);
+    if (keepWith) this.ensure(lines.length * lh + gap + keepWith);
+    this.ensure(lines.length <= 3 ? lines.length * lh : 2 * lh);
+    lines.forEach((ln, i) => {
+      const left = lines.length - i;
+      if (left === 2 && this.y + 2 * lh > BOTTOM) this.ensure(2 * lh); // no lone last line
+      else this.ensure(lh);
       const runs = [];
-      ln.words.forEach((w, wi) => {
+      ln.forEach((w, wi) => {
         w.pieces.forEach((pc, pi) => {
           const last = runs[runs.length - 1];
           const space = wi > 0 && pi === 0 ? " " : "";
@@ -353,36 +408,33 @@ class Writer {
           }
         });
       });
-      let cx = x;
-      for (const r of runs) {
-        this.font(r.bold ? "bold" : "normal", size);
-        d.text(r.text, cx, this.y);
-        cx += d.getTextWidth(r.text);
-      }
+      this.writeRuns(runs, x, this.y, size, C.text);
       this.y += lh;
     });
     this.y += gap;
   }
-  heading(text, size = BODY) {
-    this.ensure(this.lineH(size) * 2);
+  // A section heading, kept on the same page as at least the first `keep` mm after it.
+  heading(text, { size = BODY + 0.5, keep = 0 } = {}) {
+    const lh = this.lineH(size);
+    this.ensure(lh + Math.max(keep, this.lineH() * 2));
     this.font("bold", size);
     this.color(C.navy);
     this.doc.text(pdfText(text), M, this.y);
-    this.y += this.lineH(size) + 0.3;
+    this.y += lh + 0.6;
   }
   labelValue(label, value, size = BODY) {
-    this.rich([{ text: `${label}: `, bold: true }, { text: value }], { size, gap: 0.2 });
+    this.rich([{ text: `${label}: `, bold: true }, { text: value }], { size, gap: 0.6 });
   }
+  // Each item is kept whole on one page.
   list(items, { numbered = false, size = BODY } = {}) {
     items.forEach((item, i) => {
-      const lh = this.lineH(size);
-      this.ensure(lh);
+      this.ensure(this.measure([{ text: item }], { size, width: W - 9 }));
       this.font("normal", size);
       this.color(C.text);
       this.doc.text(numbered ? `${i + 1}.` : "•", M + 2, this.y);
-      this.rich([{ text: item }], { size, gap: 0.2, x: M + 8, width: W - 8 });
+      this.rich([{ text: item }], { size, gap: 1, x: M + 9, width: W - 9 });
     });
-    this.y += 1.6;
+    this.y += PARA_GAP - 1;
   }
 }
 
@@ -390,69 +442,74 @@ function letterhead(w) {
   const d = w.doc;
   w.frame();
   const logo = w.assets.logo;
-  if (logo) d.addImage(logo.data, logo.format, (PAGE_W - 40) / 2, 16, 40, 14.5, "logo", "FAST");
-  w.font("italic", 10);
+  if (logo) d.addImage(logo.data, logo.format, (PAGE_W - 46) / 2, 20, 46, 16.7, "logo", "FAST");
+  w.font("italic", 10.5);
   w.color(C.teal);
-  d.text("Empowering Future Innovators", PAGE_W / 2, 34.5, { align: "center" });
+  d.text("Empowering Future Innovators", PAGE_W / 2, 42, { align: "center" });
   w.font("normal", 8.5);
   w.color(C.muted);
   const site = siteUrl().replace(/^https?:\/\//, "");
-  d.text(pdfText(`${site}  |  ${COMPANY.email}  |  ${COMPANY.phone}  |  CIN: ${COMPANY.cin}`), PAGE_W / 2, 39, { align: "center" });
+  d.text(pdfText(`${site}  |  ${COMPANY.email}  |  ${COMPANY.phone}  |  CIN: ${COMPANY.cin}`), PAGE_W / 2, 47.5, { align: "center" });
   d.setDrawColor(...C.rule);
   d.setLineWidth(0.5);
-  d.line(M, 42, PAGE_W - M, 42);
-  w.y = 49;
+  d.line(M, 51, PAGE_W - M, 51);
+  w.y = 60;
 }
 
+// Kept whole: "Sincerely", signature, stamp, name, title, company.
+const SIGNATURE_H = 44;
 function signatureBlock(w, details) {
   const d = w.doc;
-  w.ensure(31);
+  w.ensure(SIGNATURE_H);
   w.font("normal", BODY);
   w.color(C.text);
   d.text("Sincerely,", M, w.y);
-  const top = w.y + 1;
+  const top = w.y + 2;
   const { signature, stamp } = w.assets;
-  if (signature) d.addImage(signature.data, signature.format, M, top, 34, 12.9, "signature", "FAST");
-  if (stamp) d.addImage(stamp.data, stamp.format, M + 52, top - 3, 24, 24, "stamp", "FAST");
-  w.y = top + 15;
+  if (signature) d.addImage(signature.data, signature.format, M, top, 38, 14.4, "signature", "FAST");
+  if (stamp) d.addImage(stamp.data, stamp.format, M + 56, top - 3, 26, 26, "stamp", "FAST");
+  w.y = top + 18;
   d.setDrawColor(...C.muted);
   d.setLineWidth(0.2);
-  d.line(M, w.y - 2, M + 48, w.y - 2);
+  d.line(M, w.y - 1.5, M + 52, w.y - 1.5);
   w.font("bold", BODY);
   w.color(C.navy);
-  d.text(pdfText(details.signatoryName), M, w.y + 2.5);
-  w.font("italic", 9.5);
+  d.text(pdfText(details.signatoryName), M, w.y + 3.5);
+  w.font("italic", 10);
   w.color(C.muted);
-  d.text(pdfText(details.signatoryTitle), M, w.y + 7);
-  w.font("normal", 9.5);
+  d.text(pdfText(details.signatoryTitle), M, w.y + 8.5);
+  w.font("normal", 10);
   w.color(C.text);
-  d.text("CRIX Technology Pvt. Ltd.", M, w.y + 11.5);
-  w.y += 14;
+  d.text("CRIX Technology Pvt. Ltd.", M, w.y + 13.5);
+  w.y += 18;
 }
 
-// QR + reference no. + code + where to check, at the foot of every page.
+// QR + reference no. + code + where to check, at the foot of every page,
+// inside the print-safe area.
 function verificationFooter(doc, details, qrDataUrl) {
   const pages = doc.getNumberOfPages();
   for (let p = 1; p <= pages; p++) {
     doc.setPage(p);
-    const top = PAGE_H - 33;
+    const top = FOOT_TOP;
     doc.setFillColor(...C.soft);
     doc.setDrawColor(...C.teal);
     doc.setLineWidth(0.2);
-    doc.roundedRect(M - 4, top, W + 8, 20, 2, 2, "FD");
-    doc.addImage(qrDataUrl, "PNG", M - 2, top + 1.5, 17, 17, "qr", "FAST");
+    doc.roundedRect(M - 4, top, W + 8, FOOT_H, 2, 2, "FD");
+    doc.addImage(qrDataUrl, "PNG", M - 2, top + 2, 18, 18, "qr", "FAST");
     doc.setFont("helvetica", "bold");
     doc.setFontSize(8.5);
     doc.setTextColor(...C.navy);
-    doc.text(pdfText(`Ref. No.: ${details.refNo}     Verification code: ${displayCode(details.verifyCode)}`), M + 18, top + 6);
+    doc.text(pdfText(`Ref. No.: ${details.refNo}     Verification code: ${displayCode(details.verifyCode)}`), M + 19, top + 6.5);
+    if (pages > 1) {
+      doc.setFont("helvetica", "normal");
+      doc.setTextColor(...C.muted);
+      doc.text(`Page ${p} of ${pages}`, PAGE_W - M, top + 6.5, { align: "right" });
+    }
     doc.setFont("helvetica", "normal");
     doc.setFontSize(7.8);
     doc.setTextColor(...C.muted);
-    doc.text(pdfText(`Scan the QR code or visit ${siteUrl().replace(/^https?:\/\//, "")}/verify and enter the code to check this document is genuine.`), M + 18, top + 10.5, { maxWidth: W - 20 });
-    doc.text(pdfText("Any document whose details differ from what that page shows has been altered and is not valid."), M + 18, top + 15, { maxWidth: W - 20 });
-    if (pages > 1) {
-      doc.text(`Page ${p} of ${pages}`, PAGE_W - M, top - 2, { align: "right" });
-    }
+    doc.text(pdfText(`Scan the QR code or visit ${siteUrl().replace(/^https?:\/\//, "")}/verify and enter the code to check this document is genuine.`), M + 19, top + 11.5, { maxWidth: W - 21 });
+    doc.text(pdfText("Any document whose details differ from what that page shows has been altered and is not valid."), M + 19, top + 16, { maxWidth: W - 21 });
   }
 }
 
@@ -463,8 +520,8 @@ function writeOfferLetter(w, d) {
   w.color(C.text);
   w.doc.text(pdfText(`Ref. No.: ${d.refNo}`), M, w.y);
   w.doc.text(pdfText(`Date: ${fmtDate(d.issueDate)}`), PAGE_W - M, w.y, { align: "right" });
-  w.y += 7;
-  w.heading(`Dear ${normName(d.recipientName)},`);
+  w.y += 10;
+  w.heading(`Dear ${normName(d.recipientName)},`, { size: BODY });
   w.rich([
     { text: `We are delighted to offer you ${/^[aeiou8]|^11-|^18-/i.test(adj) ? "an" : "a"} ${adj} ${mw} internship at CRIX Technology in the domain of ` },
     { text: d.domain, bold: true },
@@ -479,7 +536,7 @@ function writeOfferLetter(w, d) {
   w.labelValue("Duration", d.durationLabel);
   w.labelValue("Period", `${fmtDate(d.startDate)} to ${fmtDate(d.endDate)}`);
   w.labelValue("Mode", d.mode);
-  w.y += 2;
+  w.y += PARA_GAP;
   w.heading("Internship Overview:");
   w.rich([{ text: `${mw === "online" ? "Conducted entirely online, this" : "This"} internship gives you the opportunity to work closely with our experienced mentors on real-world projects. You will apply your knowledge to practical, hands-on tasks while building industry-relevant skills and the professional confidence to take into your career.` }]);
   w.heading("Internship Objectives:");
@@ -503,7 +560,7 @@ function writeOfferLetter(w, d) {
   }
   w.heading("Confirmation of Acceptance:");
   w.rich([{ text: "To confirm your acceptance, please reply with a signed soft copy of this letter " }, { text: "within 7 days of receipt", bold: true }, { text: ", along with proof of enrolment in an educational institution (if applicable)." }]);
-  w.rich([{ text: `We look forward to welcoming you to our team. For any questions, contact us at ${COMPANY.email}.` }], { gap: 4 });
+  w.rich([{ text: `We look forward to welcoming you to our team. For any questions, contact us at ${COMPANY.email}.` }], { gap: 6, keepWith: SIGNATURE_H });
   signatureBlock(w, d);
 }
 
@@ -517,19 +574,19 @@ const keyAreaList = (text) => String(text || "").split(/\r?\n/).map((s) => s.rep
 
 function writeCertificate(w, d) {
   const doc = w.doc;
-  w.y += 2;
+  w.y += 4;
   w.font("bold", 22);
   w.color(C.navy);
   doc.text("CERTIFICATE OF COMPLETION", PAGE_W / 2, w.y + 4, { align: "center" });
   doc.setDrawColor(...C.teal);
   doc.setLineWidth(0.8);
   doc.line(PAGE_W / 2 - 30, w.y + 8, PAGE_W / 2 + 30, w.y + 8);
-  w.y += 18;
+  w.y += 20;
   w.font("normal", BODY);
   w.color(C.text);
   doc.text(pdfText(`Certificate No.: ${d.refNo}`), M, w.y);
   doc.text(pdfText(`Date: ${fmtDate(d.issueDate)}`), PAGE_W - M, w.y, { align: "right" });
-  w.y += 10;
+  w.y += 12;
   const adj = durationAdjective(d.durationLabel);
   const segs = [{ text: "This is to certify that " }, { text: normName(d.recipientName), bold: true }];
   if (d.college) segs.push({ text: ", a student of " }, { text: d.college, bold: true });
@@ -538,18 +595,18 @@ function writeCertificate(w, d) {
     { text: `, has successfully completed ${/^[aeiou8]|^11-|^18-/i.test(adj) ? "an" : "a"} ${adj} ${modeWord(d.mode)} internship at CRIX Technology in the domain of ` },
     { text: d.domain, bold: true }, { text: ", from " }, { text: fmtDate(d.startDate), bold: true }, { text: " to " }, { text: fmtDate(d.endDate), bold: true }, { text: "." },
   );
-  w.rich(segs, { size: 11.5, gap: 4 });
+  w.rich(segs, { size: 12, gap: 6 });
   w.heading("Internship Details:");
   w.labelValue("Position", d.position);
   w.labelValue("Duration", d.durationLabel);
   w.labelValue("Mode", d.mode);
   w.labelValue("Period", `${fmtDate(d.startDate)} to ${fmtDate(d.endDate)}`);
-  w.y += 3;
+  w.y += PARA_GAP;
   w.heading("Key Areas Covered:");
   const areas = keyAreaList(d.keyAreas);
   w.list(areas.length ? areas : DEFAULT_KEY_AREAS);
   w.rich([{ text: "During the internship, they demonstrated strong dedication, professionalism, discipline, and a keen willingness to learn, consistently meeting program expectations and contributing meaningfully to assigned projects." }]);
-  w.rich([{ text: "We congratulate them on this achievement and wish them continued success in their future endeavors." }], { gap: 6 });
+  w.rich([{ text: "We congratulate them on this achievement and wish them continued success in their future endeavors." }], { gap: 8, keepWith: SIGNATURE_H });
   signatureBlock(w, d);
 }
 
@@ -575,7 +632,7 @@ async function buildPdf(details, settings) {
     signature: settings.signature,
     stamp: settings.stamp,
   };
-  const w = new Writer(doc, assets);
+  const w = new Writer(doc, assets, details);
   letterhead(w);
   if (details.type === "offer_letter") writeOfferLetter(w, details);
   else writeCertificate(w, details);
