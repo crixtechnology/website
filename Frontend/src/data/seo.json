@@ -125,6 +125,21 @@
         "training and internship enquiry"
       ]
     },
+    "/verify": {
+      "title": "Verify a Certificate or Offer Letter | Crix Technology",
+      "description": "Check that a Crix Technology internship certificate or offer letter is genuine: enter its verification code, scan its QR code or upload the PDF. Free, no login.",
+      "priority": "0.6",
+      "changefreq": "monthly",
+      "crumb": "Verify a certificate",
+      "keywords": [
+        "verify Crix Technology certificate",
+        "Crix Technology certificate verification",
+        "internship certificate verification",
+        "verify offer letter",
+        "check internship certificate genuine",
+        "Crix Technology offer letter"
+      ]
+    },
     "/privacy-policy": {
       "title": "Privacy Policy | Crix Technology",
       "description": "How Crix Technology Private Limited collects, uses and protects your personal information across our website, Training + Internship program.",

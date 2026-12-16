@@ -9,6 +9,9 @@ Disallow: /dashboard
 Disallow: /profile
 Disallow: /learn/
 Disallow: /test/
+# One document's verification result (the QR code's address) shows that
+# person's details: the /verify page itself is indexed, each code is not.
+Disallow: /verify/
 
 # Full list of pages to index (rebuilt on every deploy).
 Sitemap: https://www.crixtechnology.com/sitemap.xml

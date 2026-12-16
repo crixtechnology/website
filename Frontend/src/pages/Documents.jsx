@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { usePageMeta } from "../hooks/usePageMeta.js";
+import { usePageMeta, routeMeta } from "../hooks/usePageMeta.js";
+import { useNoIndex } from "../hooks/useNoIndex.js";
 import { verifyDocumentCode, verifyDocumentFile } from "../services/api.js";
 import "../styles/documents.css";
 
@@ -61,10 +62,10 @@ function ResultCard({ doc, viaFile }) {
 export function VerifyDocument() {
   const { code: codeParam } = useParams();
   const navigate = useNavigate();
-  usePageMeta({
-    title: "Verify an Offer Letter or Certificate | Crix Technology",
-    description: "Check that an offer letter or internship certificate from Crix Technology is genuine — enter its verification code, scan its QR code or upload the PDF.",
-  });
+  // /verify is indexed (title, description and keywords from data/seo.json);
+  // /verify/<code> shows one person's document, so it isn't, and points at /verify.
+  usePageMeta({ ...routeMeta("/verify"), canonicalPath: "/verify" });
+  useNoIndex(!!codeParam);
   const [code, setCode] = useState(codeParam || "");
   const [busy, setBusy] = useState("");
   const [result, setResult] = useState(null); // { doc, viaFile } | { error } | { fileMismatch }

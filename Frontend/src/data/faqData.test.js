@@ -1,7 +1,7 @@
 import { ALL_FAQS, FAQ_TOPICS, searchFaqs } from "./faqData.js";
 
 // Pages the site actually has, so a bot answer can't link to a dead end.
-const ROUTES = ["/", "/training-internship", "/training-internship#selection", "/free-internships", "/services", "/about", "/careers", "/contact", "/privacy-policy", "/terms-of-service", "/client-terms", "/dashboard", "/dashboard?tab=refer", "/profile"];
+const ROUTES = ["/", "/training-internship", "/training-internship#selection", "/free-internships", "/services", "/about", "/careers", "/contact", "/verify", "/privacy-policy", "/terms-of-service", "/client-terms", "/dashboard", "/dashboard?tab=refer", "/profile"];
 
 describe("help bot answers", () => {
   it("has unique ids, a question and an answer for every entry", () => {
