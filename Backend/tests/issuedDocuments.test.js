@@ -1,0 +1,236 @@
+const request = require("supertest");
+const { setupTestDb, teardownTestDb } = require("./testDb");
+const { signToken } = require("../src/utils/jwt");
+
+// Offer letters & certificates (routes/issuedDocuments.js, utils/issuedDocuments.js):
+// issued from Admin with a reference no., a verification code + QR and the exact
+// PDF; checked by anyone; duplicates refused; a changed file or record caught.
+let app, prisma, docs, adminToken, studentToken;
+
+const asAdmin = (req) => req.set("Authorization", `Bearer ${adminToken}`);
+const issue = (body) => asAdmin(request(app).post("/api/admin/documents")).send(body);
+const offer = (over = {}) => ({
+  type: "offer_letter", recipientName: "Jay  Shah", recipientEmail: "Jay@Example.com", college: "ABC Institute",
+  enrollmentNumber: "220090107001", domain: "Web Development", startDate: "2026-12-15", endDate: "2027-03-14", issueDate: "2026-12-16", ...over,
+});
+const year = 2026;
+
+beforeAll(async () => {
+  app = await setupTestDb();
+  ({ prisma } = require("../src/db"));
+  docs = require("../src/utils/issuedDocuments");
+  const admin = await prisma.user.create({ data: { name: "Admin", email: "admin@test.com", passwordHash: "x", role: "admin" } });
+  adminToken = signToken({ sub: admin.id, role: "admin", email: admin.email }, { expiresIn: "1h" });
+  const s = await prisma.user.create({ data: { name: "Jay", email: "jay@example.com", passwordHash: "x", role: "student" } });
+  studentToken = signToken({ sub: s.id, role: "student", email: s.email }, { expiresIn: "1h" });
+}, 60000);
+afterAll(async () => { await teardownTestDb(); });
+
+describe("issuing", () => {
+  let first;
+  it("issues an offer letter with a reference no., a code and a locked PDF", async () => {
+    const res = await issue(offer());
+    expect(res.status).toBe(201);
+    first = res.body.document;
+    expect(first.refNo).toBe(`CRIX/INT/${year}/12/00001`);
+    expect(first.verifyCode).toMatch(/^[2-9A-HJKMNP-Z]{5}-[2-9A-HJKMNP-Z]{5}$/);
+    expect(first.recipientName).toBe("Jay Shah");
+    expect(first.recipientEmail).toBe("jay@example.com");
+    expect(first.hasAccount).toBe(true);
+    expect(first.durationLabel).toBe("3 Months");
+    expect(first.intact).toBe(true);
+    const pdf = await asAdmin(request(app).get(`/api/admin/documents/${first._id}/pdf`)).buffer(true).parse((r, cb) => {
+      const chunks = []; r.on("data", (c) => chunks.push(c)); r.on("end", () => cb(null, Buffer.concat(chunks)));
+    });
+    expect(pdf.status).toBe(200);
+    expect(pdf.headers["content-type"]).toMatch(/application\/pdf/);
+    const bytes = pdf.body;
+    expect(bytes.slice(0, 5).toString()).toBe("%PDF-");
+    expect(bytes.toString("latin1")).toMatch(/\/Encrypt/);
+    expect(docs.sha256(bytes)).toBe(first.pdfSha256);
+  });
+
+  it("numbers each kind in its own consecutive series", async () => {
+    const second = await issue(offer({ recipientEmail: "b@example.com", recipientName: "Bina Rao" }));
+    expect(second.body.document.refNo).toBe(`CRIX/INT/${year}/12/00002`);
+    const cert = await issue({ ...offer({ recipientEmail: "c@example.com", recipientName: "Chirag" }), type: "certificate", keyAreas: "React\nNode.js" });
+    expect(cert.body.document.refNo).toBe(`CRIX/CERT/${year}/12/00001`);
+  });
+
+  it("refuses the same document twice — by email, or by the same name with another email", async () => {
+    const again = await issue(offer());
+    expect(again.status).toBe(409);
+    expect(again.body.duplicate.refNo).toBe(first.refNo);
+    const otherEmail = await issue(offer({ recipientEmail: "jay.other@example.com", recipientName: "jay shah" }));
+    expect(otherEmail.status).toBe(409);
+    // Different domain is a different internship.
+    expect((await issue(offer({ domain: "Data Science" }))).status).toBe(201);
+  });
+
+  it("checks what it's given", async () => {
+    const bad = await issue(offer({ recipientEmail: "nope", endDate: "2026-12-01", type: "letter" }));
+    expect(bad.status).toBe(400);
+    expect(bad.body.error).toMatch(/offer letter or certificate/);
+    expect(bad.body.error).toMatch(/Email isn't valid/);
+    expect(bad.body.error).toMatch(/before the start date/);
+  });
+
+  it("is admin-only", async () => {
+    const res = await request(app).post("/api/admin/documents").set("Authorization", `Bearer ${studentToken}`).send(offer({ recipientEmail: "x@example.com" }));
+    expect(res.status).toBe(403);
+    expect((await request(app).get("/api/admin/documents")).status).toBe(401);
+  });
+
+  it("issues the certificate for an offer letter, copying its details, once", async () => {
+    const res = await asAdmin(request(app).post(`/api/admin/documents/${first._id}/certificate`)).send({ keyAreas: "HTML\nCSS", issueDate: "2027-03-14" });
+    expect(res.status).toBe(201);
+    expect(res.body.document.type).toBe("certificate");
+    expect(res.body.document.recipientName).toBe("Jay Shah");
+    expect(res.body.document.offerLetterId).toBe(first._id);
+    expect(res.body.document.refNo).toBe(`CRIX/CERT/${year}/03/00002`.replace(`${year}/03`, "2027/03"));
+    const twice = await asAdmin(request(app).post(`/api/admin/documents/${first._id}/certificate`)).send({});
+    expect(twice.status).toBe(409);
+  });
+});
+
+describe("verifying", () => {
+  let doc, row;
+  beforeAll(async () => {
+    doc = (await issue(offer({ recipientEmail: "v@example.com", recipientName: "Veer Patel" }))).body.document;
+    row = await prisma.issuedDocument.findUnique({ where: { id: doc._id } });
+  });
+
+  it("shows what was issued for a code — in any case, with or without the dash or the whole URL", async () => {
+    for (const code of [doc.verifyCode, doc.verifyCode.toLowerCase(), doc.verifyCode.replace("-", ""), `https://www.crixtechnology.com/verify/${doc.verifyCode}`]) {
+      const res = await request(app).get(`/api/documents/verify/${encodeURIComponent(code)}`);
+      expect(res.status).toBe(200);
+      expect(res.body.document.result).toBe("genuine");
+      expect(res.body.document.recipientName).toBe("Veer Patel");
+      expect(res.body.document.refNo).toBe(doc.refNo);
+      expect(res.body.document.recipientEmail).toBeUndefined();
+      expect(res.body.document.enrollmentNumber).toBe("••••••7001");
+    }
+    expect((await request(app).get("/api/documents/verify/ABCDE-23456")).status).toBe(404);
+    expect((await request(app).get("/api/documents/verify/hello")).status).toBe(400);
+  });
+
+  it("recognises the original file, and nothing else", async () => {
+    const good = await request(app).post("/api/documents/verify-file").set("Content-Type", "application/pdf").send(Buffer.from(row.pdf));
+    expect(good.body.match).toBe(true);
+    expect(good.body.document.refNo).toBe(doc.refNo);
+    const changed = Buffer.from(row.pdf);
+    changed[changed.length - 20] ^= 1;
+    const bad = await request(app).post("/api/documents/verify-file").set("Content-Type", "application/pdf").send(changed);
+    expect(bad.body.match).toBe(false);
+    const notPdf = await request(app).post("/api/documents/verify-file").set("Content-Type", "application/pdf").send(Buffer.from("hello"));
+    expect(notPdf.status).toBe(400);
+  });
+
+  it("catches a record edited directly in the database", async () => {
+    await prisma.$executeRaw`UPDATE issued_documents SET recipientName = 'Someone Else' WHERE id = ${doc._id}`;
+    const res = await request(app).get(`/api/documents/verify/${doc.verifyCode}`);
+    expect(res.body.document.result).toBe("tampered");
+    await prisma.$executeRaw`UPDATE issued_documents SET recipientName = 'Veer Patel' WHERE id = ${doc._id}`;
+    expect((await request(app).get(`/api/documents/verify/${doc.verifyCode}`)).body.document.result).toBe("genuine");
+  });
+
+  it("shows a revoked document as revoked, and lets a corrected one be issued", async () => {
+    expect((await asAdmin(request(app).post(`/api/admin/documents/${doc._id}/revoke`)).send({})).status).toBe(400);
+    const r = await asAdmin(request(app).post(`/api/admin/documents/${doc._id}/revoke`)).send({ reason: "Wrong college" });
+    expect(r.body.document.status).toBe("revoked");
+    expect((await request(app).get(`/api/documents/verify/${doc.verifyCode}`)).body.document.result).toBe("revoked");
+    const fixed = await issue(offer({ recipientEmail: "v@example.com", recipientName: "Veer Patel", college: "XYZ College" }));
+    expect(fixed.status).toBe(201);
+    // The old one can't come back while its replacement is live.
+    expect((await asAdmin(request(app).post(`/api/admin/documents/${doc._id}/restore`))).status).toBe(409);
+  });
+
+  it("'My documents' lists only the short details, by email or reference no.", async () => {
+    const res = await request(app).get("/api/documents/lookup").query({ q: "JAY@example.com" });
+    expect(res.status).toBe(200);
+    expect(res.body.documents.length).toBe(3);
+    for (const d of res.body.documents) {
+      expect(Object.keys(d).sort()).toEqual(["domain", "issueDate", "recipientName", "refNo", "result", "type", "typeLabel"]);
+    }
+    const byRef = await request(app).get("/api/documents/lookup").query({ q: doc.refNo.toLowerCase() });
+    expect(byRef.body.documents).toHaveLength(1);
+    expect(byRef.body.documents[0].result).toBe("revoked");
+    expect((await request(app).get("/api/documents/lookup").query({ q: "Jay" })).status).toBe(400);
+  });
+});
+
+describe("bulk from a sheet", () => {
+  const upload = (lines, options) =>
+    asAdmin(request(app).post(`/api/admin/documents/bulk?options=${encodeURIComponent(JSON.stringify(options))}`))
+      .set("Content-Type", "application/octet-stream")
+      .send(Buffer.from(lines.join("\r\n")));
+  const sheet = [
+    "Full Name,Email Address,College Name,Enrollment No.,Internship Domain,Start Date,End Date",
+    "Riya Shah,riya@example.com,LD College,123,Python,01/01/2027,31/03/2027",
+    "Om Joshi,om@example.com,LD College,124,Python,01/01/2027,15/01/2027",
+    "Om Joshi,om@example.com,LD College,124,Python,01/01/2027,15/01/2027",
+    "No Email,,LD College,125,Python,01/01/2027,15/01/2027",
+  ];
+
+  it("checks first, writing nothing", async () => {
+    const res = await upload(sheet, { type: "offer_letter" });
+    expect(res.status).toBe(200);
+    expect(res.body.total).toBe(4);
+    expect(res.body.ready).toBe(2);
+    expect(res.body.rows[0].durationLabel).toBe("3 Months");
+    expect(res.body.rows[1].durationLabel).toBe("15 Days");
+    expect(res.body.rows[2].problems.join(" ")).toMatch(/Same person/);
+    expect(res.body.rows[3].problems.join(" ")).toMatch(/Email is missing/);
+    expect(await prisma.issuedDocument.count({ where: { recipientEmail: "riya@example.com" } })).toBe(0);
+  });
+
+  it("issues the rows without problems", async () => {
+    const res = await upload(sheet, { type: "offer_letter", commit: true, issueDate: "2027-01-01" });
+    const ok = res.body.results.filter((r) => r.ok);
+    expect(ok).toHaveLength(2);
+    expect(ok[0].document.refNo).toMatch(/^CRIX\/INT\/2027\/01\/\d{5}$/);
+    // Run again: all already issued.
+    const again = await upload(sheet, { type: "offer_letter" });
+    expect(again.body.ready).toBe(0);
+  });
+});
+
+describe("signature and stamp", () => {
+  it("can be removed, changed and reset; issued PDFs stay as they were", async () => {
+    let s = (await asAdmin(request(app).get("/api/admin/documents/settings"))).body.settings;
+    expect(s.signature).toMatch(/^data:image\/jpeg;base64,/);
+    expect(s.stamp).toMatch(/^data:image\/png;base64,/);
+    s = (await asAdmin(request(app).delete("/api/admin/documents/settings/stamp"))).body.settings;
+    expect(s.stamp).toBeNull();
+    const png = await require("qrcode").toBuffer("signature", { width: 60 });
+    const broken = Buffer.concat([png.slice(0, 40), Buffer.alloc(40)]);
+    expect((await asAdmin(request(app).put("/api/admin/documents/settings/signature")).send({ image: `data:image/png;base64,${broken.toString("base64")}` })).status).toBe(400);
+    const put = await asAdmin(request(app).put("/api/admin/documents/settings/signature")).send({ image: `data:image/png;base64,${png.toString("base64")}` });
+    expect(put.status).toBe(200);
+    expect(put.body.settings.signature).toMatch(/^data:image\/png/);
+    expect((await asAdmin(request(app).put("/api/admin/documents/settings/signature")).send({ image: "data:image/gif;base64,R0lG" })).status).toBe(400);
+    const named = await asAdmin(request(app).put("/api/admin/documents/settings")).send({ signatoryName: "Saurabh Ladva", signatoryTitle: "Director" });
+    expect(named.body.settings.signatoryName).toBe("Saurabh Ladva");
+    const d = (await issue(offer({ recipientEmail: "s@example.com", recipientName: "Sign Test" }))).body.document;
+    expect(d.signatoryName).toBe("Saurabh Ladva");
+    expect(d.intact).toBe(true);
+    s = (await asAdmin(request(app).post("/api/admin/documents/settings/stamp/reset"))).body.settings;
+    expect(s.stamp).toMatch(/^data:image\/png/);
+    expect(s.stampIsOriginal).toBe(true);
+  });
+});
+
+describe("zip", () => {
+  it("downloads several issued PDFs at once", async () => {
+    const list = (await asAdmin(request(app).get("/api/admin/documents"))).body;
+    expect(list.summary.offer_letter).toBeGreaterThan(0);
+    const ids = list.documents.slice(0, 3).map((d) => d._id);
+    const res = await asAdmin(request(app).post("/api/admin/documents/zip")).send({ ids }).buffer(true).parse((r, cb) => {
+      const chunks = []; r.on("data", (c) => chunks.push(c)); r.on("end", () => cb(null, Buffer.concat(chunks)));
+    });
+    expect(res.status).toBe(200);
+    const JSZip = require("jszip");
+    const zip = await JSZip.loadAsync(res.body);
+    expect(Object.keys(zip.files).filter((n) => n.endsWith(".pdf"))).toHaveLength(3);
+  });
+});

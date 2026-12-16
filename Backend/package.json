@@ -38,9 +38,11 @@
     "jsonwebtoken": "^9.0.2",
     "jspdf": "^4.2.1",
     "jspdf-autotable": "^5.0.8",
+    "jszip": "^3.10.2",
     "mysql2": "^3.11.5",
     "nodemailer": "^10.0.10",
     "prisma": "^6.1.0",
+    "qrcode": "^1.5.4",
     "razorpay": "^2.9.4"
   },
   "devDependencies": {

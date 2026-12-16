@@ -101,6 +101,7 @@ model User {
   notifications   Notification[]
   referralEarnings ReferralEarning[]
   referralPayouts  ReferralPayout[]
+  issuedDocuments  IssuedDocument[]
 
   @@map("users")
 }
@@ -997,4 +998,81 @@ model AccountDeletion {
 
   @@index([emailHash])
   @@map("account_deletions")
+}
+
+// ---------- Offer letters & certificates (Admin → Letters & certificates) ----------
+// Every offer letter and completion certificate Crix issues is one row here,
+// together with the exact PDF that was handed out — see utils/issuedDocuments.js.
+// What makes a copy checkable, and a fake easy to spot:
+//   - refNo: printed on the document, one consecutive series per kind
+//     (CRIX/INT/2026/12/00001, CRIX/CERT/2026/12/00001), UNIQUE here.
+//   - verifyCode: a random code printed on the document and inside its QR code
+//     (…/verify/<code>). Anyone can look it up and see what Crix really issued.
+//   - pdfSha256: the fingerprint of the issued file. An uploaded PDF is checked
+//     against it: a changed copy, even by one character, no longer matches.
+//   - signature: HMAC (server secret) over the printed details and the file's
+//     fingerprint, so a row edited straight in the database is caught too.
+//   - dedupeKey: one live document per kind, person, domain and start date —
+//     issuing the same thing twice is refused (cleared when one is revoked).
+enum IssuedDocumentType {
+  offer_letter
+  certificate
+}
+
+enum IssuedDocumentStatus {
+  valid
+  revoked
+}
+
+model IssuedDocument {
+  id               String               @id @default(cuid())
+  type             IssuedDocumentType
+  refNo            String               @unique @db.VarChar(40)
+  serial           Int
+  verifyCode       String               @unique @db.VarChar(16)
+  recipientName    String               @db.VarChar(120)
+  // Lower case. How the student finds their documents on /my-documents.
+  recipientEmail   String               @db.VarChar(191)
+  // The account with that email when it was issued.
+  userId           String?
+  user             User?                @relation(fields: [userId], references: [id], onDelete: SetNull)
+  college          String               @default("") @db.VarChar(150)
+  enrollmentNumber String               @default("") @db.VarChar(60)
+  domain           String               @db.VarChar(120)
+  position         String               @db.VarChar(150)
+  mode             String               @db.VarChar(40)
+  startDate        DateTime             @db.Date
+  endDate          DateTime             @db.Date
+  durationLabel    String               @db.VarChar(40)
+  issueDate        DateTime             @db.Date
+  // Offer letters: empty = unpaid; otherwise the stipend as printed.
+  stipend          String               @default("") @db.VarChar(80)
+  // Certificates: the "Key areas covered" bullets, one per line.
+  keyAreas         String               @default("") @db.VarChar(2000)
+  signatoryName    String               @db.VarChar(80)
+  signatoryTitle   String               @db.VarChar(80)
+  // A certificate issued from an offer letter points back at it.
+  offerLetterId    String?
+  offerLetter      IssuedDocument?      @relation("OfferCertificate", fields: [offerLetterId], references: [id], onDelete: SetNull)
+  certificates     IssuedDocument[]     @relation("OfferCertificate")
+  dedupeKey        String?              @unique @db.Char(64)
+  contentHash      String               @db.Char(64)
+  pdfSha256        String               @unique @db.Char(64)
+  signature        String               @db.Char(64)
+  pdf              Bytes                @db.MediumBlob
+  status           IssuedDocumentStatus @default(valid)
+  revokedAt        DateTime?
+  revokeReason     String               @default("") @db.VarChar(255)
+  issuedById       String?
+  issuedByEmail    String               @default("") @db.VarChar(191)
+  emailedAt        DateTime?
+  verifyCount      Int                  @default(0)
+  lastVerifiedAt   DateTime?
+  createdAt        DateTime             @default(now())
+  updatedAt        DateTime             @updatedAt
+
+  @@index([recipientEmail])
+  @@index([userId])
+  @@index([type, createdAt])
+  @@map("issued_documents")
 }

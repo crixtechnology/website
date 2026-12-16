@@ -1,0 +1,456 @@
+// Offer letters & certificates: issued from Admin, checked by anyone.
+// The rules (numbering, codes, signature, duplicates, the PDF itself) live in
+// utils/issuedDocuments.js.
+//
+// Admin (requireAdmin):
+//   GET    /admin/documents                    list + search (no PDFs)
+//   POST   /admin/documents                    issue one
+//   POST   /admin/documents/bulk               Excel/CSV: check (commit=false) or issue rows
+//   POST   /admin/documents/:id/certificate    certificate for an offer letter's intern
+//   POST   /admin/documents/:id/revoke|restore
+//   GET    /admin/documents/:id/pdf            the issued file, exactly as issued
+//   POST   /admin/documents/zip                several issued files in one .zip
+//   GET/PUT /admin/documents/settings          signatory, signature and stamp
+//   PUT/DELETE /admin/documents/settings/:which, POST …/:which/reset
+//
+// Public (no login, rate limited):
+//   GET  /documents/verify/:code      what Crix issued under that code (QR target)
+//   POST /documents/verify-file       is this PDF byte-for-byte an issued file?
+//   GET  /documents/lookup?q=         "My documents": by email or reference no.,
+//                                     only name, kind, issue date, ref no.,
+//                                     domain and genuine/revoked. No PDFs.
+const express = require("express");
+const rateLimit = require("express-rate-limit");
+const { prisma } = require("../db");
+const { requireAdmin } = require("../middleware/requireAdmin");
+const { readSpreadsheet } = require("../utils/spreadsheet");
+const docs = require("../utils/issuedDocuments");
+
+const router = express.Router();
+
+const MAX_SHEET_BYTES = 4 * 1024 * 1024;
+const MAX_SHEET_ROWS = 1000;
+const MAX_VERIFY_FILE_BYTES = 8 * 1024 * 1024;
+const MAX_ZIP_FILES = 300;
+const LIST_LIMIT = 500;
+
+const verifyLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 60,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { ok: false, error: "Too many checks. Please try again in a few minutes." },
+});
+
+const text = (v) => (typeof v === "string" ? v : v == null ? "" : String(v)).trim();
+
+// ============================== Admin ==============================
+
+router.get("/admin/documents", requireAdmin, async (req, res, next) => {
+  try {
+    const q = text(req.query.q).slice(0, 100);
+    const where = {};
+    if (docs.TYPES.includes(req.query.type)) where.type = req.query.type;
+    if (["valid", "revoked"].includes(req.query.status)) where.status = req.query.status;
+    if (q) {
+      where.OR = [
+        { recipientName: { contains: q } },
+        { recipientEmail: { contains: q.toLowerCase() } },
+        { refNo: { contains: q.toUpperCase() } },
+        { domain: { contains: q } },
+        { college: { contains: q } },
+      ];
+      const code = docs.normalizeCode(q);
+      if (code) where.OR.push({ verifyCode: code });
+    }
+    const [rows, counts] = await Promise.all([
+      prisma.issuedDocument.findMany({ where, select: docs.ADMIN_SELECT, orderBy: { createdAt: "desc" }, take: LIST_LIMIT }),
+      prisma.issuedDocument.groupBy({ by: ["type", "status"], _count: { _all: true } }),
+    ]);
+    const summary = { offer_letter: 0, certificate: 0, revoked: 0 };
+    for (const c of counts) {
+      if (c.status === "revoked") summary.revoked += c._count._all;
+      else summary[c.type] += c._count._all;
+    }
+    res.json({ ok: true, documents: rows.map(docs.adminView), summary, limited: rows.length === LIST_LIMIT });
+  } catch (e) {
+    next(e);
+  }
+});
+
+// ---- settings: signatory, signature and stamp ----
+const imageView = (img) => (img ? `data:image/${img.format === "JPEG" ? "jpeg" : "png"};base64,${img.data}` : null);
+
+async function settingsView() {
+  const s = await docs.getDocumentSettings();
+  const stored = await prisma.setting.findMany({ where: { key: { in: ["documents.signature", "documents.stamp"] } }, select: { key: true } });
+  const custom = new Set(stored.map((r) => r.key));
+  return {
+    signatoryName: s.signatoryName,
+    signatoryTitle: s.signatoryTitle,
+    signature: imageView(s.signature),
+    stamp: imageView(s.stamp),
+    signatureIsOriginal: !custom.has("documents.signature"),
+    stampIsOriginal: !custom.has("documents.stamp"),
+  };
+}
+
+router.get("/admin/documents/settings", requireAdmin, async (req, res, next) => {
+  try {
+    res.json({ ok: true, settings: await settingsView(), modes: docs.MODES, defaultKeyAreas: docs.DEFAULT_KEY_AREAS });
+  } catch (e) {
+    next(e);
+  }
+});
+
+router.put("/admin/documents/settings", requireAdmin, async (req, res, next) => {
+  try {
+    const r = await docs.saveSignatory(req.body || {});
+    if (r.error) return res.status(400).json({ ok: false, error: r.error });
+    res.json({ ok: true, settings: await settingsView() });
+  } catch (e) {
+    next(e);
+  }
+});
+
+// (app.js gives this path a 1 MB JSON limit: the image is a data URL.)
+router.put("/admin/documents/settings/:which", requireAdmin, async (req, res, next) => {
+  try {
+    const r = await docs.saveImage(req.params.which, (req.body || {}).image);
+    if (r.error) return res.status(400).json({ ok: false, error: r.error });
+    res.json({ ok: true, settings: await settingsView() });
+  } catch (e) {
+    next(e);
+  }
+});
+
+// Remove: new documents are issued without it.
+router.delete("/admin/documents/settings/:which", requireAdmin, async (req, res, next) => {
+  try {
+    const r = await docs.saveImage(req.params.which, null);
+    if (r.error) return res.status(400).json({ ok: false, error: r.error });
+    res.json({ ok: true, settings: await settingsView() });
+  } catch (e) {
+    next(e);
+  }
+});
+
+// Back to the original image that came with the site.
+router.post("/admin/documents/settings/:which/reset", requireAdmin, async (req, res, next) => {
+  try {
+    const r = await docs.resetImage(req.params.which);
+    if (r.error) return res.status(400).json({ ok: false, error: r.error });
+    res.json({ ok: true, settings: await settingsView() });
+  } catch (e) {
+    next(e);
+  }
+});
+
+// ---- issue one ----
+const FORM_FIELDS = ["type", "recipientName", "recipientEmail", "college", "enrollmentNumber", "domain", "position", "mode", "startDate", "endDate", "durationLabel", "issueDate", "stipend", "keyAreas"];
+const pick = (body) => Object.fromEntries(FORM_FIELDS.map((k) => [k, typeof body[k] === "string" ? body[k] : ""]));
+
+function sendIssueResult(res, r) {
+  if (r.error) {
+    return res.status(r.status || 400).json({ ok: false, error: r.error, duplicate: r.duplicate ? { _id: r.duplicate.id, refNo: r.duplicate.refNo } : undefined });
+  }
+  res.status(201).json({ ok: true, document: docs.adminView(r.document) });
+}
+
+router.post("/admin/documents", requireAdmin, async (req, res, next) => {
+  try {
+    sendIssueResult(res, await docs.issueDocument(pick(req.body || {}), { admin: req.admin }));
+  } catch (e) {
+    next(e);
+  }
+});
+
+// A certificate for the intern of an offer letter: their details are copied,
+// the admin can adjust the end date, issue date and key areas.
+router.post("/admin/documents/:id/certificate", requireAdmin, async (req, res, next) => {
+  try {
+    const offer = await prisma.issuedDocument.findUnique({ where: { id: req.params.id }, select: docs.ADMIN_SELECT });
+    if (!offer || offer.type !== "offer_letter") return res.status(404).json({ ok: false, error: "Offer letter not found." });
+    if (offer.status !== "valid") return res.status(409).json({ ok: false, error: "That offer letter is revoked." });
+    const b = req.body || {};
+    const input = {
+      type: "certificate",
+      recipientName: offer.recipientName,
+      recipientEmail: offer.recipientEmail,
+      college: offer.college,
+      enrollmentNumber: offer.enrollmentNumber,
+      domain: offer.domain,
+      position: offer.position,
+      mode: offer.mode,
+      startDate: docs.isoDate(offer.startDate),
+      endDate: text(b.endDate) || docs.isoDate(offer.endDate),
+      durationLabel: text(b.durationLabel) || (text(b.endDate) ? "" : offer.durationLabel),
+      issueDate: text(b.issueDate),
+      keyAreas: text(b.keyAreas),
+    };
+    sendIssueResult(res, await docs.issueDocument(input, { admin: req.admin, offerLetterId: offer.id }));
+  } catch (e) {
+    next(e);
+  }
+});
+
+router.post("/admin/documents/:id/revoke", requireAdmin, async (req, res, next) => {
+  try {
+    const reason = text((req.body || {}).reason).slice(0, 255);
+    if (!reason) return res.status(400).json({ ok: false, error: "Say why it is being revoked (shown to admins only)." });
+    const row = await prisma.issuedDocument.findUnique({ where: { id: req.params.id }, select: { id: true, status: true } });
+    if (!row) return res.status(404).json({ ok: false, error: "Document not found." });
+    if (row.status === "revoked") return res.status(409).json({ ok: false, error: "It is already revoked." });
+    const updated = await prisma.issuedDocument.update({
+      where: { id: row.id },
+      // Frees the duplicate check, so a corrected one can be issued.
+      data: { status: "revoked", revokedAt: new Date(), revokeReason: reason, dedupeKey: null },
+      select: docs.ADMIN_SELECT,
+    });
+    res.json({ ok: true, document: docs.adminView(updated) });
+  } catch (e) {
+    next(e);
+  }
+});
+
+router.post("/admin/documents/:id/restore", requireAdmin, async (req, res, next) => {
+  try {
+    const row = await prisma.issuedDocument.findUnique({ where: { id: req.params.id }, select: docs.ADMIN_SELECT });
+    if (!row) return res.status(404).json({ ok: false, error: "Document not found." });
+    if (row.status === "valid") return res.status(409).json({ ok: false, error: "It is not revoked." });
+    const key = docs.dedupeKey(row);
+    const clash = await prisma.issuedDocument.findUnique({ where: { dedupeKey: key }, select: { refNo: true } });
+    if (clash) return res.status(409).json({ ok: false, error: `${clash.refNo} has been issued in its place — revoke that one first.` });
+    const updated = await prisma.issuedDocument.update({
+      where: { id: row.id },
+      data: { status: "valid", revokedAt: null, revokeReason: "", dedupeKey: key },
+      select: docs.ADMIN_SELECT,
+    });
+    res.json({ ok: true, document: docs.adminView(updated) });
+  } catch (e) {
+    next(e);
+  }
+});
+
+router.get("/admin/documents/:id/pdf", requireAdmin, async (req, res, next) => {
+  try {
+    const row = await prisma.issuedDocument.findUnique({ where: { id: req.params.id }, select: { pdf: true, type: true, recipientName: true, refNo: true } });
+    if (!row) return res.status(404).json({ ok: false, error: "Document not found." });
+    res.set({
+      "Content-Type": "application/pdf",
+      "Content-Disposition": `attachment; filename="${docs.fileName(row).replace(/"/g, "")}"`,
+      "Cache-Control": "no-store",
+    });
+    res.send(Buffer.from(row.pdf));
+  } catch (e) {
+    next(e);
+  }
+});
+
+router.post("/admin/documents/zip", requireAdmin, async (req, res, next) => {
+  try {
+    const ids = Array.isArray((req.body || {}).ids) ? req.body.ids.filter((x) => typeof x === "string").slice(0, MAX_ZIP_FILES) : [];
+    if (!ids.length) return res.status(400).json({ ok: false, error: "Choose the documents to download." });
+    const rows = await prisma.issuedDocument.findMany({ where: { id: { in: ids } }, select: { pdf: true, type: true, recipientName: true, refNo: true } });
+    const JSZip = require("jszip");
+    const zip = new JSZip();
+    for (const row of rows) {
+      const folder = row.type === "offer_letter" ? "Offer Letters" : "Certificates";
+      zip.file(`${folder}/${docs.fileName(row)}`, Buffer.from(row.pdf));
+    }
+    const buf = await zip.generateAsync({ type: "nodebuffer", compression: "STORE" });
+    res.set({ "Content-Type": "application/zip", "Content-Disposition": 'attachment; filename="Crix-documents.zip"', "Cache-Control": "no-store" });
+    res.send(buf);
+  } catch (e) {
+    next(e);
+  }
+});
+
+// ---- bulk from Excel / CSV ----
+// Body: the file. Query: options = JSON { type, commit, issueDate, mode, from, to }.
+// Columns (any order, header names matched loosely): Name, Email, College,
+// Enrollment No., Domain, Position, Start Date, End Date, Duration, Mode,
+// Stipend, Key Areas.
+const COLUMNS = {
+  recipientName: ["name", "fullname", "studentname", "candidatename", "internname"],
+  recipientEmail: ["email", "emailid", "emailaddress", "mail", "mailid"],
+  college: ["college", "collegename", "institute", "institution", "university"],
+  enrollmentNumber: ["enrollmentnumber", "enrollmentno", "enrolmentnumber", "enrolmentno", "enrollment", "enrolment", "rollno", "rollnumber", "prn"],
+  domain: ["domain", "internshipdomain", "selecteddomain", "track", "stream"],
+  position: ["position", "role", "designation"],
+  startDate: ["startdate", "internshipstartdate", "from", "fromdate", "start"],
+  endDate: ["enddate", "internshipenddate", "to", "todate", "end"],
+  durationLabel: ["duration", "internshipduration"],
+  mode: ["mode", "internshipmode"],
+  stipend: ["stipend", "stipendamount"],
+  keyAreas: ["keyareas", "keyareascovered", "areascovered", "skills"],
+};
+const norm = (v) => String(v || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+const FUZZY = {
+  recipientEmail: (h) => h.includes("email"),
+  recipientName: (h) => /^(full|student|candidate|your|intern)?name/.test(h),
+  college: (h) => /college|institute|university/.test(h),
+  enrollmentNumber: (h) => /enrol+ment|rollno/.test(h),
+  domain: (h) => h.includes("domain"),
+  startDate: (h) => h.includes("start"),
+  endDate: (h) => h.includes("end") && !h.includes("enrol"),
+};
+function columnsOf(header) {
+  const h = header.map(norm);
+  const cols = {};
+  const used = new Set();
+  for (const [field, names] of Object.entries(COLUMNS)) {
+    const at = h.findIndex((name) => names.includes(name));
+    if (at >= 0) { cols[field] = at; used.add(at); }
+  }
+  for (const [field, looksLike] of Object.entries(FUZZY)) {
+    if (cols[field] !== undefined) continue;
+    const at = h.findIndex((name, i) => !used.has(i) && looksLike(name));
+    if (at >= 0) { cols[field] = at; used.add(at); }
+  }
+  return cols;
+}
+
+function parseBulkOptions(raw) {
+  let o = {};
+  try { o = raw ? JSON.parse(raw) : {}; } catch (e) { return { error: "Bad options." }; }
+  if (!docs.TYPES.includes(o.type)) return { error: "Choose offer letters or certificates." };
+  const from = Number.isInteger(o.from) && o.from >= 0 ? o.from : 0;
+  const to = Number.isInteger(o.to) && o.to > from ? o.to : MAX_SHEET_ROWS;
+  return { type: o.type, commit: o.commit === true, issueDate: text(o.issueDate), mode: text(o.mode), from, to };
+}
+
+router.post(
+  "/admin/documents/bulk",
+  requireAdmin,
+  express.raw({ type: () => true, limit: MAX_SHEET_BYTES }),
+  async (req, res, next) => {
+    try {
+      const opts = parseBulkOptions(req.query.options);
+      if (opts.error) return res.status(400).json({ ok: false, error: opts.error });
+      if (!Buffer.isBuffer(req.body) || !req.body.length) return res.status(400).json({ ok: false, error: "Choose an Excel (.xlsx) or CSV file to upload." });
+      let rows;
+      try {
+        rows = await readSpreadsheet(req.body);
+      } catch (e) {
+        return res.status(400).json({ ok: false, error: "That file couldn't be read. Upload an Excel (.xlsx) or CSV file." });
+      }
+      if (rows.length < 2) return res.status(400).json({ ok: false, error: "The sheet needs a header row and at least one student." });
+      if (rows.length - 1 > MAX_SHEET_ROWS) return res.status(400).json({ ok: false, error: `Up to ${MAX_SHEET_ROWS} rows at a time.` });
+      const cols = columnsOf(rows[0]);
+      const missing = ["recipientName", "recipientEmail", "domain", "startDate", "endDate"].filter((f) => cols[f] === undefined);
+      if (missing.length) {
+        const names = { recipientName: "Name", recipientEmail: "Email", domain: "Domain", startDate: "Start Date", endDate: "End Date" };
+        return res.status(400).json({ ok: false, error: `The sheet has no ${missing.map((m) => names[m]).join(", ")} column.` });
+      }
+
+      const seen = new Map();
+      const checked = [];
+      for (const cells of rows.slice(1)) {
+        const input = { type: opts.type, issueDate: opts.issueDate, mode: opts.mode };
+        for (const [field, at] of Object.entries(cols)) {
+          const v = cells[at] || "";
+          if (v) input[field] = v;
+        }
+        if (!input.mode) input.mode = docs.MODES[0];
+        const { value, errors } = docs.validateInput(input);
+        const problems = [...errors];
+        if (!errors.length) {
+          const key = docs.dedupeKey(value);
+          if (seen.has(key)) problems.push(`Same person, domain and start date as row ${seen.get(key)}.`);
+          else seen.set(key, cells.line);
+          const dup = await docs.findDuplicate(value);
+          if (dup) problems.push(`Already issued: ${dup.refNo}.`);
+        }
+        checked.push({
+          line: cells.line,
+          input,
+          problems,
+          preview: {
+            name: value.recipientName, email: value.recipientEmail, college: value.college, domain: value.domain,
+            startDate: docs.isoDate(value.startDate), endDate: docs.isoDate(value.endDate), durationLabel: value.durationLabel,
+          },
+        });
+      }
+
+      if (!opts.commit) {
+        return res.json({
+          ok: true,
+          total: checked.length,
+          ready: checked.filter((r) => !r.problems.length).length,
+          rows: checked.map(({ line, problems, preview }) => ({ line, problems, ...preview })),
+        });
+      }
+
+      // Issue this slice's rows that have no problem.
+      const results = [];
+      for (const r of checked.slice(opts.from, opts.to)) {
+        if (r.problems.length) { results.push({ line: r.line, ok: false, error: r.problems.join(" ") }); continue; }
+        const out = await docs.issueDocument(r.input, { admin: req.admin });
+        if (out.error) results.push({ line: r.line, ok: false, error: out.error });
+        else results.push({ line: r.line, ok: true, document: docs.adminView(out.document) });
+      }
+      res.json({ ok: true, total: checked.length, results });
+    } catch (e) {
+      next(e);
+    }
+  },
+);
+
+// ============================== Public ==============================
+
+router.get("/documents/verify/:code", verifyLimiter, async (req, res, next) => {
+  try {
+    const code = docs.normalizeCode(req.params.code);
+    if (!code) return res.status(400).json({ ok: false, error: "That isn't a valid verification code. It has 10 letters and digits, like ABCDE-23456." });
+    const row = await prisma.issuedDocument.findUnique({ where: { verifyCode: code }, select: docs.ADMIN_SELECT });
+    if (!row) return res.status(404).json({ ok: false, result: "not_found", error: "No document was issued with this code. A document carrying it is not genuine." });
+    prisma.issuedDocument.update({ where: { id: row.id }, data: { verifyCount: { increment: 1 }, lastVerifiedAt: new Date() } }).catch(() => {});
+    res.json({ ok: true, document: docs.verifyView(row) });
+  } catch (e) {
+    next(e);
+  }
+});
+
+router.post(
+  "/documents/verify-file",
+  verifyLimiter,
+  express.raw({ type: () => true, limit: MAX_VERIFY_FILE_BYTES }),
+  async (req, res, next) => {
+    try {
+      const body = req.body;
+      if (!Buffer.isBuffer(body) || !body.length) return res.status(400).json({ ok: false, error: "Choose the PDF to check." });
+      if (body.slice(0, 5).toString("latin1") !== "%PDF-") return res.status(400).json({ ok: false, error: "That isn't a PDF file." });
+      const row = await prisma.issuedDocument.findUnique({ where: { pdfSha256: docs.sha256(body) }, select: docs.ADMIN_SELECT });
+      if (!row) {
+        return res.json({
+          ok: true,
+          match: false,
+          message: "This file is not an original issued by Crix Technology. It may have been edited, re-saved or made elsewhere. Check the document with its verification code or QR code instead.",
+        });
+      }
+      prisma.issuedDocument.update({ where: { id: row.id }, data: { verifyCount: { increment: 1 }, lastVerifiedAt: new Date() } }).catch(() => {});
+      res.json({ ok: true, match: true, document: docs.verifyView(row) });
+    } catch (e) {
+      next(e);
+    }
+  },
+);
+
+// "My documents" without logging in.
+router.get("/documents/lookup", verifyLimiter, async (req, res, next) => {
+  try {
+    const q = text(req.query.q).slice(0, 191);
+    if (!q) return res.status(400).json({ ok: false, error: "Enter your email address or a reference number." });
+    let where;
+    if (q.includes("@")) where = { recipientEmail: q.toLowerCase() };
+    else if (/^CRIX\//i.test(q)) where = { refNo: q.toUpperCase().replace(/\s+/g, "") };
+    else return res.status(400).json({ ok: false, error: "Enter the email address the documents were issued to, or a reference number like CRIX/INT/2026/12/00001." });
+    const rows = await prisma.issuedDocument.findMany({ where, select: docs.ADMIN_SELECT, orderBy: [{ issueDate: "asc" }, { createdAt: "asc" }], take: 50 });
+    res.json({ ok: true, documents: rows.map(docs.summaryView) });
+  } catch (e) {
+    next(e);
+  }
+});
+
+module.exports = router;

@@ -2876,6 +2876,8 @@ const FOOT_COLS = [
       ["Training + Internship", "/training-internship"],
       ["How you're assessed", "/training-internship#selection"],
       ["Free Internship", "/free-internships"],
+      ["My documents", "/my-documents"],
+      ["Verify a certificate", "/verify"],
       ["Student support", "/contact"],
     ],
   },

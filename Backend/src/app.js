@@ -32,6 +32,7 @@ const adminCareerRoutes = require("./routes/adminCareers");
 const adminStudentImportRoutes = require("./routes/adminStudentImport");
 const accountRoutes = require("./routes/account");
 const emailCheckRoutes = require("./routes/emailCheck");
+const issuedDocumentRoutes = require("./routes/issuedDocuments");
 
 const app = express();
 
@@ -73,6 +74,9 @@ app.use(cors({
 // Razorpay webhook needs the raw body to verify the signature, so it gets
 // its own raw-body parser BEFORE the global json() middleware below.
 app.use("/api/payments/webhook", express.raw({ type: "application/json" }));
+// A signature / stamp image (Admin → Letters & certificates) is sent as a data
+// URL of up to 400 KB — more than the default 100 KB JSON limit below.
+app.use("/api/admin/documents/settings", express.json({ limit: "1mb" }));
 app.use(express.json());
 
 app.get("/api/health", (req, res) => res.json({ ok: true }));
@@ -99,6 +103,7 @@ app.use("/api", adminCareerRoutes);
 app.use("/api", adminStudentImportRoutes);
 app.use("/api", accountRoutes);
 app.use("/api", emailCheckRoutes);
+app.use("/api", issuedDocumentRoutes);
 
 // Anything under /api that no route above claimed. Without this Express answers with
 // an HTML "Cannot GET /api/..." page, which the frontend then fails to parse as JSON.

@@ -1,0 +1,47 @@
+/* /verify and /my-documents (pages/Documents.jsx). Theme colours come from the
+   site's variables, so both pages follow the light/dark switch. */
+.doc-page{min-height:70vh}
+.doc-lead{color:var(--muted);line-height:1.7;margin:0 0 28px;max-width:680px}
+.doc-note{color:var(--muted);font-size:.9rem;line-height:1.6;margin:0 0 12px}
+.doc-panels{display:grid;grid-template-columns:1.4fr 1fr;gap:16px}
+@media(max-width:720px){.doc-panels{grid-template-columns:1fr}}
+.doc-panel{background:linear-gradient(160deg,var(--panel),var(--panel-2));border:1px solid var(--line);border-radius:var(--radius);padding:22px}
+.doc-panel h2{font-size:1rem;font-weight:600;margin:0 0 12px}
+.doc-input-row{display:flex;gap:10px;flex-wrap:wrap}
+.doc-input-row input{flex:1 1 220px;min-width:0;background:var(--ink);border:1px solid var(--line);border-radius:12px;padding:13px 15px;color:var(--text);
+  font-family:'JetBrains Mono',monospace;font-size:.95rem;letter-spacing:.04em}
+.doc-input-row input:focus{outline:none;border-color:var(--teal);box-shadow:0 0 0 3px rgba(var(--teal-rgb),.22)}
+
+.doc-result{margin-top:24px;border:1px solid var(--line);border-radius:var(--radius);background:var(--panel);padding:22px;animation:docIn .35s ease both}
+.doc-result--ok{border-color:rgba(var(--teal-rgb),.55);box-shadow:0 0 0 1px rgba(var(--teal-rgb),.15) inset}
+.doc-result--bad{border-color:rgba(var(--danger-rgb),.6)}
+.doc-result-head{display:flex;gap:14px;align-items:flex-start}
+.doc-result-head h2{font-size:1.15rem;margin:2px 0 6px}
+.doc-result-head p{margin:0;color:var(--muted);line-height:1.6}
+.doc-result-icon{flex:0 0 40px;height:40px;border-radius:50%;display:grid;place-items:center;font-weight:700;font-size:1.2rem;
+  background:rgba(var(--danger-rgb),.15);color:var(--danger)}
+.doc-result--ok .doc-result-icon{background:rgba(var(--teal-rgb),.16);color:var(--teal)}
+.doc-details{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 24px;margin:20px 0 0}
+@media(max-width:560px){.doc-details{grid-template-columns:1fr}}
+.doc-details div{padding:9px 0;border-top:1px solid var(--line)}
+.doc-details dt{font-family:'JetBrains Mono',monospace;font-size:.7rem;letter-spacing:.14em;text-transform:uppercase;color:var(--muted)}
+.doc-details dd{margin:2px 0 0;font-weight:500;overflow-wrap:anywhere}
+
+.doc-table-wrap{margin-top:22px;overflow-x:auto;border:1px solid var(--line);border-radius:var(--radius)}
+.doc-table{width:100%;border-collapse:collapse;font-size:.92rem}
+.doc-table th{text-align:left;font-family:'JetBrains Mono',monospace;font-size:.7rem;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);
+  padding:12px 14px;background:var(--panel-2);white-space:nowrap}
+.doc-table td{padding:12px 14px;border-top:1px solid var(--line);vertical-align:top}
+.doc-table .mono{font-family:'JetBrains Mono',monospace;font-size:.82rem;white-space:nowrap}
+@media(max-width:640px){
+  .doc-table thead{display:none}
+  .doc-table tr{display:block;padding:10px 0;border-top:1px solid var(--line)}
+  .doc-table tr:first-child{border-top:0}
+  .doc-table td{display:flex;justify-content:space-between;gap:12px;border:0;padding:6px 14px}
+  .doc-table td::before{content:attr(data-label);color:var(--muted);font-size:.8rem}
+}
+.doc-pill{display:inline-block;padding:3px 10px;border-radius:999px;font-size:.78rem;font-weight:600;white-space:nowrap}
+.doc-pill--ok{background:rgba(var(--teal-rgb),.16);color:var(--teal)}
+.doc-pill--bad{background:rgba(var(--danger-rgb),.16);color:var(--danger)}
+@keyframes docIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+@media(prefers-reduced-motion:reduce){.doc-result{animation:none}}
