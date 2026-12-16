@@ -16,9 +16,6 @@
 // Public (no login, rate limited):
 //   GET  /documents/verify/:code      what Crix issued under that code (QR target)
 //   POST /documents/verify-file       is this PDF byte-for-byte an issued file?
-//   GET  /documents/lookup?q=         "My documents": by email or reference no.,
-//                                     only name, kind, issue date, ref no.,
-//                                     domain and genuine/revoked. No PDFs.
 const express = require("express");
 const rateLimit = require("express-rate-limit");
 const { prisma } = require("../db");
@@ -436,21 +433,5 @@ router.post(
     }
   },
 );
-
-// "My documents" without logging in.
-router.get("/documents/lookup", verifyLimiter, async (req, res, next) => {
-  try {
-    const q = text(req.query.q).slice(0, 191);
-    if (!q) return res.status(400).json({ ok: false, error: "Enter your email address or a reference number." });
-    let where;
-    if (q.includes("@")) where = { recipientEmail: q.toLowerCase() };
-    else if (/^CRIX\//i.test(q)) where = { refNo: q.toUpperCase().replace(/\s+/g, "") };
-    else return res.status(400).json({ ok: false, error: "Enter the email address the documents were issued to, or a reference number like CRIX/INT/2026/12/00001." });
-    const rows = await prisma.issuedDocument.findMany({ where, select: docs.ADMIN_SELECT, orderBy: [{ issueDate: "asc" }, { createdAt: "asc" }], take: 50 });
-    res.json({ ok: true, documents: rows.map(docs.summaryView) });
-  } catch (e) {
-    next(e);
-  }
-});
 
 module.exports = router;

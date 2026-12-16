@@ -851,21 +851,6 @@ function verifyView(row) {
   };
 }
 
-// "My documents" (no login): only name, kind, issue date, reference no.,
-// domain and whether it is genuine.
-function summaryView(row) {
-  const intact = recordIntact(row);
-  return {
-    type: row.type,
-    typeLabel: TYPE_LABELS[row.type],
-    recipientName: row.recipientName,
-    issueDate: isoDate(row.issueDate),
-    refNo: row.refNo,
-    domain: row.domain,
-    result: !intact ? "tampered" : row.status === "revoked" ? "revoked" : "genuine",
-  };
-}
-
 const fileName = (row) => `${row.type === "offer_letter" ? "Offer Letter" : "Certificate"} - ${normName(row.recipientName).replace(/[^A-Za-z0-9 .-]/g, "")} - ${row.refNo.replace(/\//g, "-")}.pdf`;
 
 module.exports = {
@@ -877,5 +862,5 @@ module.exports = {
   generateVerifyCode, normalizeCode, displayCode, formatRefNo, dedupeKey,
   canonicalContent, sha256, signRecord, recordIntact,
   buildPdf, validateInput, findDuplicate, issueDocument, catchUpCounter,
-  adminView, verifyView, summaryView, fileName,
+  adminView, verifyView, fileName,
 };

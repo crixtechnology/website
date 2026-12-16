@@ -1,5 +1,5 @@
-/* /verify and /my-documents (pages/Documents.jsx). Theme colours come from the
-   site's variables, so both pages follow the light/dark switch. */
+/* /verify (pages/Documents.jsx). Theme colours come from the
+   site's variables, so the page follows the light/dark switch. */
 .doc-page{min-height:70vh}
 .doc-lead{color:var(--muted);line-height:1.7;margin:0 0 28px;max-width:680px}
 .doc-note{color:var(--muted);font-size:.9rem;line-height:1.6;margin:0 0 12px}
@@ -27,21 +27,5 @@
 .doc-details dt{font-family:'JetBrains Mono',monospace;font-size:.7rem;letter-spacing:.14em;text-transform:uppercase;color:var(--muted)}
 .doc-details dd{margin:2px 0 0;font-weight:500;overflow-wrap:anywhere}
 
-.doc-table-wrap{margin-top:22px;overflow-x:auto;border:1px solid var(--line);border-radius:var(--radius)}
-.doc-table{width:100%;border-collapse:collapse;font-size:.92rem}
-.doc-table th{text-align:left;font-family:'JetBrains Mono',monospace;font-size:.7rem;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);
-  padding:12px 14px;background:var(--panel-2);white-space:nowrap}
-.doc-table td{padding:12px 14px;border-top:1px solid var(--line);vertical-align:top}
-.doc-table .mono{font-family:'JetBrains Mono',monospace;font-size:.82rem;white-space:nowrap}
-@media(max-width:640px){
-  .doc-table thead{display:none}
-  .doc-table tr{display:block;padding:10px 0;border-top:1px solid var(--line)}
-  .doc-table tr:first-child{border-top:0}
-  .doc-table td{display:flex;justify-content:space-between;gap:12px;border:0;padding:6px 14px}
-  .doc-table td::before{content:attr(data-label);color:var(--muted);font-size:.8rem}
-}
-.doc-pill{display:inline-block;padding:3px 10px;border-radius:999px;font-size:.78rem;font-weight:600;white-space:nowrap}
-.doc-pill--ok{background:rgba(var(--teal-rgb),.16);color:var(--teal)}
-.doc-pill--bad{background:rgba(var(--danger-rgb),.16);color:var(--danger)}
 @keyframes docIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
 @media(prefers-reduced-motion:reduce){.doc-result{animation:none}}

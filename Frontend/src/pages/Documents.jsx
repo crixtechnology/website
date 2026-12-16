@@ -1,16 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { usePageMeta } from "../hooks/usePageMeta.js";
-import { verifyDocumentCode, verifyDocumentFile, lookupDocuments } from "../services/api.js";
+import { verifyDocumentCode, verifyDocumentFile } from "../services/api.js";
 import "../styles/documents.css";
 
 // Offer letters & certificates issued by Crix (Admin → Letters & certificates).
-//   /verify, /verify/:code — anyone checks a document: its verification code or
-//     QR code shows what Crix actually issued; or upload the PDF to see whether
-//     it is the untouched original file.
-//   /my-documents — no login: enter the email the documents were issued to (or
-//     a reference no.) and see each one's name, kind, issue date, reference no.,
-//     domain and whether it is genuine. No PDFs here.
+// /verify, /verify/:code — anyone checks a document, no login: its
+// verification code or QR code shows what Crix actually issued; or upload the
+// PDF to see whether it is the untouched original file.
 
 const fmt = (iso) => {
   if (!iso) return "";
@@ -166,82 +163,7 @@ export function VerifyDocument() {
         )}
 
         <p className="doc-note" style={{ marginTop: 28 }}>
-          Looking for your own documents? <Link to="/my-documents">See my documents</Link>. Questions about a document? <Link to="/contact">Contact us</Link>.
-        </p>
-      </div>
-    </section>
-  );
-}
-
-export function MyDocuments() {
-  usePageMeta({
-    title: "My Offer Letters & Certificates | Crix Technology",
-    description: "See the offer letters and internship certificates Crix Technology has issued to you, and check that each one is genuine.",
-  });
-  const [q, setQ] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [res, setRes] = useState(null);
-
-  const onSubmit = async (e) => {
-    e.preventDefault();
-    if (!q.trim() || busy) return;
-    setBusy(true);
-    const r = await lookupDocuments(q.trim());
-    setBusy(false);
-    setRes(r);
-  };
-
-  const docs = res && res.ok ? res.documents : [];
-  return (
-    <section className="section doc-page" style={{ paddingTop: 140 }}>
-      <div className="wrap" style={{ maxWidth: 820 }}>
-        <span className="eyebrow">My documents</span>
-        <h1 className="title-lg" style={{ margin: "14px 0 12px" }}>Your offer letters &amp; certificates</h1>
-        <p className="doc-lead">
-          Enter the email address your documents were issued to, or a reference no. You'll see each document's details and whether it is
-          genuine. No login needed.
-        </p>
-        <form className="doc-panel" onSubmit={onSubmit}>
-          <label htmlFor="doc-q" className="sr-only">Email or reference no.</label>
-          <div className="doc-input-row">
-            <input id="doc-q" value={q} onChange={(e) => setQ(e.target.value)} placeholder="you@example.com or CRIX/INT/2026/12/00001" maxLength={191} autoComplete="email" />
-            <button className="btn btn-solid" disabled={busy || !q.trim()}>{busy ? "Searching…" : "Show"}</button>
-          </div>
-        </form>
-
-        {res && !res.ok && <p className="form-error" role="alert" style={{ marginTop: 16 }}>{res.error}</p>}
-        {res && res.ok && docs.length === 0 && (
-          <p className="doc-note" role="status" style={{ marginTop: 20 }}>
-            No documents were found for that. Check the spelling — it must be the email the documents were issued to. Still missing? <Link to="/contact">Contact us</Link>.
-          </p>
-        )}
-        {docs.length > 0 && (
-          <div className="doc-table-wrap" role="region" aria-label="Your documents" tabIndex={0}>
-            <table className="doc-table">
-              <thead>
-                <tr><th>Name</th><th>Document</th><th>Issue date</th><th>Reference no.</th><th>Domain</th><th>Status</th></tr>
-              </thead>
-              <tbody>
-                {docs.map((d) => (
-                  <tr key={d.refNo}>
-                    <td data-label="Name">{d.recipientName}</td>
-                    <td data-label="Document">{d.type === "offer_letter" ? "Offer letter" : "Certificate"}</td>
-                    <td data-label="Issue date">{fmt(d.issueDate)}</td>
-                    <td data-label="Reference no." className="mono">{d.refNo}</td>
-                    <td data-label="Domain">{d.domain}</td>
-                    <td data-label="Status">
-                      <span className={`doc-pill doc-pill--${d.result === "genuine" ? "ok" : "bad"}`}>
-                        {d.result === "genuine" ? "Genuine" : d.result === "revoked" ? "Revoked" : "Check failed"}
-                      </span>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-        <p className="doc-note" style={{ marginTop: 28 }}>
-          Someone else checking your document (a college or employer) can use <Link to="/verify">the verify page</Link> with the code or QR code on it.
+          Questions about a document? <Link to="/contact">Contact us</Link>.
         </p>
       </div>
     </section>

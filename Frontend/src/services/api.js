@@ -869,14 +869,3 @@ export async function verifyDocumentFile(file) {
     return { ok: false, error: "Couldn't reach the server. Please try again." };
   }
 }
-
-// "My documents": by the email they were issued to, or a reference no. Only
-// name, kind, issue date, reference no., domain and whether it is genuine.
-export async function lookupDocuments(q) {
-  if (!API) return { ok: false, error: "Backend not configured yet." };
-  try {
-    return await getJsonWhileWaking(`${API}/documents/lookup?q=${encodeURIComponent(q)}`);
-  } catch (e) {
-    return { ok: false, error: "Couldn't reach the server. Please try again." };
-  }
-}

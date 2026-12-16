@@ -144,19 +144,6 @@ describe("verifying", () => {
     // The old one can't come back while its replacement is live.
     expect((await asAdmin(request(app).post(`/api/admin/documents/${doc._id}/restore`))).status).toBe(409);
   });
-
-  it("'My documents' lists only the short details, by email or reference no.", async () => {
-    const res = await request(app).get("/api/documents/lookup").query({ q: "JAY@example.com" });
-    expect(res.status).toBe(200);
-    expect(res.body.documents.length).toBe(3);
-    for (const d of res.body.documents) {
-      expect(Object.keys(d).sort()).toEqual(["domain", "issueDate", "recipientName", "refNo", "result", "type", "typeLabel"]);
-    }
-    const byRef = await request(app).get("/api/documents/lookup").query({ q: doc.refNo.toLowerCase() });
-    expect(byRef.body.documents).toHaveLength(1);
-    expect(byRef.body.documents[0].result).toBe("revoked");
-    expect((await request(app).get("/api/documents/lookup").query({ q: "Jay" })).status).toBe(400);
-  });
 });
 
 describe("bulk from a sheet", () => {
