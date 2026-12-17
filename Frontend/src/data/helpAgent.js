@@ -80,7 +80,7 @@ const WORDS = {
   account: ["account", "login", "log in", "signin", "sign in", "password", "otp", "profile", "logout", "logged out", "email change", "delete my"],
   // Checking an offer letter / certificate (the /verify page).
   verify: ["verify", "verification", "verifie", "genuine", "authentic", "fake", "forged", "forgery", "duplicate", "real or", "is it real", "qr", "reference number", "ref no", "reference no", "revoked", "valid or", "check my certificate", "check certificate", "check the certificate", "check my offer", "check offer"],
-  document: ["certificate", "offer letter", "letter", "document", "qr", "reference number", "ref no", "reference no", "crix int", "crix cert"],
+  document: ["certificate", "offer letter", "letter", "lor", "recommendation", "document", "qr", "reference number", "ref no", "reference no", "crix int", "crix cert", "crix lor"],
   wallet: ["wallet", "credit", "bonus", "refer", "referral", "referal", "invite", "earn", "withdraw", "commission"],
   price: ["price", "fee", "fees", "cost", "how much", "charges", "charge", "kitna", "rupees", "₹", "free"],
   apply: ["apply", "how do i join", "how to join", "register", "enrol", "enroll", "buy", "purchase", "sign up", "signup"],

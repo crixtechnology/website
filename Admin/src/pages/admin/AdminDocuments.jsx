@@ -4,7 +4,7 @@ import { UserContext } from "../../context/UserContext.jsx";
 import { usePageMeta } from "../../hooks/usePageMeta.js";
 import {
   getAdminToken,
-  adminGetDocuments, adminIssueDocument, adminIssueCertificateFor, adminRevokeDocument, adminRestoreDocument,
+  adminGetDocuments, adminIssueDocument, adminIssueCertificateFor, adminIssueLorFor, adminRevokeDocument, adminRestoreDocument,
   adminBulkDocuments, adminGetDocumentSettings, adminSaveSignatory, adminSetDocumentImage, adminRemoveDocumentImage,
   adminResetDocumentImage, adminGetDocumentPdf, adminGetDocumentsZip,
   adminGetDocTemplates, adminEmailDocument, adminSaveDocTemplate, adminDeleteDocTemplate, adminPreviewDocTemplate,
@@ -16,7 +16,10 @@ import {
 // file. Students and employers check a document on the website's /verify page;
 // the same person, domain and start date can't be issued twice.
 
-const TYPE_LABEL = { offer_letter: "Offer letter", certificate: "Certificate" };
+const TYPE_LABEL = { offer_letter: "Offer letter", certificate: "Certificate", lor: "LOR" };
+const KIND_NAME = { offer_letter: "offer letter", certificate: "certificate", lor: "Letter of Recommendation" };
+// "Issued X" + its Letter of Recommendation, when one came with it.
+const lorNote = (res) => (res.lor ? ` with Letter of Recommendation ${res.lor.refNo}` : res.lorError ? ` (its Letter of Recommendation wasn't issued: ${res.lorError})` : "");
 const BLANK = {
   type: "offer_letter", templateId: "", recipientName: "", recipientEmail: "", college: "", enrollmentNumber: "", domain: "", position: "",
   mode: "Online (Remote)", startDate: "", endDate: "", durationLabel: "", issueDate: "", stipend: "", keyAreas: "",
@@ -78,7 +81,7 @@ export default function AdminDocuments() {
   const navigate = useNavigate();
   const { logout } = useContext(UserContext);
 
-  const [list, setList] = useState({ documents: [], summary: { offer_letter: 0, certificate: 0, revoked: 0 } });
+  const [list, setList] = useState({ documents: [], summary: { offer_letter: 0, certificate: 0, lor: 0, revoked: 0 } });
   const [filters, setFilters] = useState({ q: "", type: "", status: "" });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -153,7 +156,7 @@ export default function AdminDocuments() {
             <span className="eyebrow">Admin</span>
             <h1 className="title-lg" style={{ margin: "14px 0 0" }}>Letters &amp; certificates</h1>
             <p style={{ color: "var(--muted)", margin: "6px 0 0", maxWidth: 760 }}>
-              Issue offer letters and completion certificates. Each gets a reference no., a verification code and a QR code, and the PDF is
+              Issue offer letters, completion certificates and Letters of Recommendation (LOR). Each gets a reference no., a verification code and a QR code, and the PDF is
               locked against editing. Anyone can check one on the website's <b>/verify</b> page; a changed or made-up copy won't match.
             </p>
           </div>
@@ -163,6 +166,7 @@ export default function AdminDocuments() {
         <div className="ref-stats ref-stats--admin" style={{ marginBottom: 20 }}>
           <div className="ref-stat"><b>{summary.offer_letter}</b><span>offer letters</span></div>
           <div className="ref-stat"><b>{summary.certificate}</b><span>certificates</span></div>
+          <div className="ref-stat"><b>{summary.lor || 0}</b><span>LORs</span></div>
           <div className="ref-stat"><b>{summary.revoked}</b><span>revoked</span></div>
         </div>
 
@@ -177,7 +181,7 @@ export default function AdminDocuments() {
         {error && <p className="form-error" role="alert">{error}</p>}
 
         {panel === "issue" && (
-          <IssueForm modes={modes} templates={tpl && tpl.templates} onIssued={(doc) => { flash(`Issued ${doc.refNo} to ${doc.recipientName}${emailNote(doc)}.`); reload(); download(doc); }} onError={failed} />
+          <IssueForm modes={modes} templates={tpl && tpl.templates} onIssued={(res) => { flash(`Issued ${res.document.refNo}${lorNote(res)} to ${res.document.recipientName}${emailNote(res.document)}.`); reload(); download(res.document); if (res.lor) download(res.lor); }} onError={failed} />
         )}
         {panel === "bulk" && (
           <BulkIssue modes={modes} templates={tpl && tpl.templates} onDone={(ids, count) => { flash(`Issued ${count} document${count === 1 ? "" : "s"}.`); reload(); }} onError={failed} onZip={downloadSelected} />
@@ -197,6 +201,7 @@ export default function AdminDocuments() {
               <option value="">All kinds</option>
               <option value="offer_letter">Offer letters</option>
               <option value="certificate">Certificates</option>
+              <option value="lor">Letters of Recommendation</option>
             </select>
             <select className="admin-select" value={filters.status} onChange={(e) => setFilters((f) => ({ ...f, status: e.target.value }))} aria-label="Status">
               <option value="">Valid and revoked</option>
@@ -220,7 +225,7 @@ export default function AdminDocuments() {
             )}
           </div>
           <p className="form-note" style={{ margin: "-4px 0 14px" }}>
-            The zip has two folders — <b>With signature and stamp</b> and <b>Without signature and stamp</b> — each with Offer Letters and Certificates,
+            The zip has two folders — <b>With signature and stamp</b> and <b>Without signature and stamp</b> — each with Offer Letters, Certificates and Letters of Recommendation,
             files named by student. Revoked documents are left out unless you filter for them.
           </p>
           {loading ? (
@@ -238,6 +243,7 @@ export default function AdminDocuments() {
                 {list.documents.map((d) => (
                   <DocumentRow key={d._id} doc={d} checked={selected.has(d._id)} templates={tpl && tpl.templates}
                     hasCertificate={d.type === "offer_letter" && list.documents.some((x) => x.offerLetterId === d._id && x.status === "valid")}
+                    hasLor={d.type === "certificate" && list.documents.some((x) => x.type === "lor" && x.status === "valid" && x.recipientEmail === d.recipientEmail && x.domain.toLowerCase() === d.domain.toLowerCase() && x.startDate === d.startDate)}
                     onCheck={(on) => setSelected((s) => { const n = new Set(s); if (on) n.add(d._id); else n.delete(d._id); return n; })}
                     onDownload={(options) => download(d, options)} onReload={reload} onChanged={(msg) => { flash(msg); reload(); }} onError={failed} />
                 ))}
@@ -250,11 +256,11 @@ export default function AdminDocuments() {
   );
 }
 
-function DocumentRow({ doc, checked, hasCertificate, templates, onCheck, onDownload, onReload, onChanged, onError }) {
-  const [open, setOpen] = useState(""); // "" | "certificate" | "revoke"
+function DocumentRow({ doc, checked, hasCertificate, hasLor, templates, onCheck, onDownload, onReload, onChanged, onError }) {
+  const [open, setOpen] = useState(""); // "" | "certificate" | "lor" | "revoke"
   const [busy, setBusy] = useState(false);
   // Issue date: the internship's end date once it has passed, otherwise today.
-  const [cert, setCert] = useState({ templateId: "", sendEmail: true, keyAreas: "", issueDate: doc.endDate < todayIso() ? doc.endDate : todayIso(), endDate: doc.endDate });
+  const [cert, setCert] = useState({ templateId: "", withLor: true, lorTemplateId: "", sendEmail: true, keyAreas: "", issueDate: doc.endDate < todayIso() ? doc.endDate : todayIso(), endDate: doc.endDate });
   const [reason, setReason] = useState("");
   const [copied, setCopied] = useState(false);
 
@@ -264,7 +270,15 @@ function DocumentRow({ doc, checked, hasCertificate, templates, onCheck, onDownl
     setBusy(false);
     if (!res.ok) { onError(res); return; }
     setOpen("");
-    onChanged(`Issued certificate ${res.document.refNo} to ${res.document.recipientName}${emailNote(res.document)}.`);
+    onChanged(`Issued certificate ${res.document.refNo}${lorNote(res)} to ${res.document.recipientName}${emailNote(res.document)}.`);
+  };
+  const issueLor = async () => {
+    setBusy(true);
+    const res = await adminIssueLorFor(doc._id, { issueDate: cert.issueDate, templateId: cert.lorTemplateId, keyAreas: cert.keyAreas, sendEmail: cert.sendEmail });
+    setBusy(false);
+    if (!res.ok) { onError(res); return; }
+    setOpen("");
+    onChanged(`Issued Letter of Recommendation ${res.document.refNo} to ${res.document.recipientName}${emailNote(res.document)}.`);
   };
   const sendEmail = async () => {
     if (doc.emailedAt && !window.confirm(`Email ${doc.refNo} to ${doc.recipientEmail} again?`)) return;
@@ -328,6 +342,9 @@ function DocumentRow({ doc, checked, hasCertificate, templates, onCheck, onDownl
         {doc.type === "offer_letter" && doc.status === "valid" && !hasCertificate && (
           <button className="btn btn-ghost" onClick={() => setOpen(open === "certificate" ? "" : "certificate")}>Issue certificate</button>
         )}
+        {doc.type === "certificate" && doc.status === "valid" && !hasLor && (
+          <button className="btn btn-ghost" onClick={() => setOpen(open === "lor" ? "" : "lor")}>Issue LOR</button>
+        )}
         {doc.status === "valid"
           ? <button className="btn btn-ghost admin-danger" onClick={() => setOpen(open === "revoke" ? "" : "revoke")}>Revoke</button>
           : <button className="btn btn-ghost" onClick={restore}>Restore</button>}
@@ -343,12 +360,37 @@ function DocumentRow({ doc, checked, hasCertificate, templates, onCheck, onDownl
           <Field label="Key areas covered (one per line)" hint="Leave empty to use the template's key areas.">
             <textarea rows={4} value={cert.keyAreas} onChange={(e) => setCert((c) => ({ ...c, keyAreas: e.target.value }))} />
           </Field>
+          <label className="check-row" style={{ margin: "0 0 10px" }}>
+            <input type="checkbox" checked={cert.withLor} onChange={(e) => setCert((c) => ({ ...c, withLor: e.target.checked }))} />
+            <span>Also issue the Letter of Recommendation (LOR)</span>
+          </label>
+          {cert.withLor && <TemplatePicker type="lor" label="LOR template" templates={templates} value={cert.lorTemplateId} onChange={(v) => setCert((c) => ({ ...c, lorTemplateId: v }))} />}
+          <div className="admin-actions">
+            <label className="check-row" style={{ margin: "0 0 12px" }}>
+              <input type="checkbox" checked={cert.sendEmail} onChange={(e) => setCert((c) => ({ ...c, sendEmail: e.target.checked }))} />
+              <span>Email {cert.withLor ? "them together" : "it"} to {doc.recipientEmail} (with signature and stamp)</span>
+            </label>
+            <button className="btn btn-solid" disabled={busy} onClick={issueCert}>{busy ? "Issuing…" : `Issue certificate to ${doc.recipientName}`}</button>
+            <button className="btn btn-ghost" onClick={() => setOpen("")}>Cancel</button>
+          </div>
+        </div>
+      )}
+      {open === "lor" && (
+        <div style={{ flex: "1 1 100%", marginTop: 12 }}>
+          <p className="form-note" style={{ margin: "0 0 10px" }}>A Letter of Recommendation for {doc.recipientName}, with this certificate's details.</p>
+          <div className="admin-form-grid admin-form-grid--2">
+            <Field label="Issue date"><input type="date" value={cert.issueDate} onChange={(e) => setCert((c) => ({ ...c, issueDate: e.target.value }))} /></Field>
+            <TemplatePicker type="lor" templates={templates} value={cert.lorTemplateId} onChange={(v) => setCert((c) => ({ ...c, lorTemplateId: v }))} />
+          </div>
+          <Field label="Key areas of work (one per line)" hint="Leave empty to use the certificate's key areas, else the template's.">
+            <textarea rows={3} value={cert.keyAreas} onChange={(e) => setCert((c) => ({ ...c, keyAreas: e.target.value }))} />
+          </Field>
           <div className="admin-actions">
             <label className="check-row" style={{ margin: "0 0 12px" }}>
               <input type="checkbox" checked={cert.sendEmail} onChange={(e) => setCert((c) => ({ ...c, sendEmail: e.target.checked }))} />
               <span>Email it to {doc.recipientEmail} (with signature and stamp)</span>
             </label>
-            <button className="btn btn-solid" disabled={busy} onClick={issueCert}>{busy ? "Issuing…" : `Issue certificate to ${doc.recipientName}`}</button>
+            <button className="btn btn-solid" disabled={busy} onClick={issueLor}>{busy ? "Issuing…" : `Issue LOR to ${doc.recipientName}`}</button>
             <button className="btn btn-ghost" onClick={() => setOpen("")}>Cancel</button>
           </div>
         </div>
@@ -369,7 +411,7 @@ function DocumentRow({ doc, checked, hasCertificate, templates, onCheck, onDownl
 }
 
 function IssueForm({ modes, templates, onIssued, onError }) {
-  const [form, setForm] = useState({ ...BLANK, issueDate: todayIso(), sendEmail: true });
+  const [form, setForm] = useState({ ...BLANK, issueDate: todayIso(), sendEmail: true, withLor: true, lorTemplateId: "" });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const set = (k) => (e) => { setErr(""); setForm((f) => ({ ...f, [k]: e.target.value })); };
@@ -382,8 +424,8 @@ function IssueForm({ modes, templates, onIssued, onError }) {
     const res = await adminIssueDocument(form);
     setBusy(false);
     if (!res.ok) { setErr(res.error || "Could not issue it."); if (!getAdminToken()) onError(res); return; }
-    onIssued(res.document);
-    setForm((f) => ({ ...BLANK, type: f.type, templateId: f.templateId, sendEmail: f.sendEmail, mode: f.mode, issueDate: f.issueDate, domain: f.domain, startDate: f.startDate, endDate: f.endDate }));
+    onIssued(res);
+    setForm((f) => ({ ...BLANK, type: f.type, templateId: f.templateId, sendEmail: f.sendEmail, withLor: f.withLor, lorTemplateId: f.lorTemplateId, mode: f.mode, issueDate: f.issueDate, domain: f.domain, startDate: f.startDate, endDate: f.endDate }));
   };
 
   const isOffer = form.type === "offer_letter";
@@ -395,6 +437,7 @@ function IssueForm({ modes, templates, onIssued, onError }) {
           <select value={form.type} onChange={(e) => setForm((f) => ({ ...f, type: e.target.value, templateId: "" }))}>
             <option value="offer_letter">Offer letter</option>
             <option value="certificate">Certificate of completion</option>
+            <option value="lor">Letter of Recommendation (LOR)</option>
           </select>
         </Field>
         <TemplatePicker type={form.type} templates={templates} value={form.templateId} onChange={(v) => setForm((f) => ({ ...f, templateId: v }))} />
@@ -418,13 +461,22 @@ function IssueForm({ modes, templates, onIssued, onError }) {
           <textarea rows={4} maxLength={2000} value={form.keyAreas} onChange={set("keyAreas")} />
         </Field>
       )}
+      {form.type === "certificate" && (
+        <>
+          <label className="check-row" style={{ margin: "0 0 10px" }}>
+            <input type="checkbox" checked={form.withLor} onChange={(e) => setForm((f) => ({ ...f, withLor: e.target.checked }))} />
+            <span>Also issue the Letter of Recommendation (LOR) with the same details</span>
+          </label>
+          {form.withLor && <TemplatePicker type="lor" label="LOR template" templates={templates} value={form.lorTemplateId} onChange={(v) => setForm((f) => ({ ...f, lorTemplateId: v }))} />}
+        </>
+      )}
       <label className="check-row" style={{ margin: "0 0 12px" }}>
         <input type="checkbox" checked={form.sendEmail} onChange={(e) => setForm((f) => ({ ...f, sendEmail: e.target.checked }))} />
-        <span>Email it to the student (the PDF with signature and stamp)</span>
+        <span>Email {form.type === "certificate" && form.withLor ? "the certificate and LOR together" : "it"} to the student (the PDF{form.type === "certificate" && form.withLor ? "s" : ""} with signature and stamp)</span>
       </label>
       {err && <p className="form-error">{err}</p>}
       <div className="admin-actions">
-        <button className="btn btn-solid" disabled={busy}>{busy ? "Issuing…" : `Issue ${isOffer ? "offer letter" : "certificate"} & download PDF`}</button>
+        <button className="btn btn-solid" disabled={busy}>{busy ? "Issuing…" : `Issue ${form.type === "certificate" && form.withLor ? "certificate + LOR" : KIND_NAME[form.type]} & download PDF`}</button>
       </div>
     </form>
   );
@@ -433,7 +485,7 @@ function IssueForm({ modes, templates, onIssued, onError }) {
 function BulkIssue({ modes, templates, onDone, onError, onZip }) {
   const fileRef = useRef(null);
   const [file, setFile] = useState(null);
-  const [opts, setOpts] = useState({ type: "offer_letter", templateId: "", issueDate: todayIso(), mode: "Online (Remote)", sendEmail: true });
+  const [opts, setOpts] = useState({ type: "offer_letter", templateId: "", issueDate: todayIso(), mode: "Online (Remote)", sendEmail: true, withLor: true, lorTemplateId: "" });
   const [check, setCheck] = useState(null);
   const [result, setResult] = useState(null);
   const [busy, setBusy] = useState("");
@@ -465,7 +517,7 @@ function BulkIssue({ modes, templates, onDone, onError, onZip }) {
 
   const issueAll = async () => {
     if (!check || !check.ready || busy) return;
-    if (!window.confirm(`Issue ${check.ready} ${opts.type === "offer_letter" ? "offer letter" : "certificate"}${check.ready === 1 ? "" : "s"}? Each gets the next reference no. — this can't be undone, only revoked.`)) return;
+    if (!window.confirm(`Issue ${check.ready} ${KIND_NAME[opts.type]}${check.ready === 1 ? "" : "s"}${opts.type === "certificate" && opts.withLor ? ", each with its Letter of Recommendation" : ""}? Each gets the next reference no. — this can't be undone, only revoked.`)) return;
     setBusy("issue");
     const all = [];
     let stopped = "";
@@ -480,7 +532,7 @@ function BulkIssue({ modes, templates, onDone, onError, onZip }) {
     setErr(stopped);
     setCheck(null);
     setResult(all);
-    const ids = all.filter((r) => r.ok).map((r) => r.document._id);
+    const ids = all.filter((r) => r.ok).flatMap((r) => [r.document._id, ...(r.lor ? [r.lor._id] : [])]);
     onDone(ids, ids.length);
   };
 
@@ -493,7 +545,7 @@ function BulkIssue({ modes, templates, onDone, onError, onZip }) {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
-  const issuedIds = result ? result.filter((r) => r.ok).map((r) => r.document._id) : [];
+  const issuedIds = result ? result.filter((r) => r.ok).flatMap((r) => [r.document._id, ...(r.lor ? [r.lor._id] : [])]) : [];
   return (
     <div className="admin-form">
       <h3 style={{ margin: "0 0 10px" }}>Issue from Excel</h3>
@@ -506,6 +558,7 @@ function BulkIssue({ modes, templates, onDone, onError, onZip }) {
           <select value={opts.type} onChange={(e) => { const next = { ...opts, type: e.target.value, templateId: "" }; setOpts(next); if (file) runCheck(file, next); }}>
             <option value="offer_letter">Offer letters</option>
             <option value="certificate">Certificates</option>
+            <option value="lor">Letters of Recommendation</option>
           </select>
         </Field>
         <TemplatePicker type={opts.type} templates={templates} value={opts.templateId} onChange={(v) => setOpts((o) => ({ ...o, templateId: v }))} />
@@ -514,6 +567,15 @@ function BulkIssue({ modes, templates, onDone, onError, onZip }) {
           <select value={opts.mode} onChange={setOpt("mode")}>{modes.map((m) => <option key={m}>{m}</option>)}</select>
         </Field>
       </div>
+      {opts.type === "certificate" && (
+        <>
+          <label className="check-row" style={{ margin: "0 0 10px" }}>
+            <input type="checkbox" checked={opts.withLor} onChange={(e) => setOpts((o) => ({ ...o, withLor: e.target.checked }))} />
+            <span>Also issue each student's Letter of Recommendation (LOR), emailed with the certificate</span>
+          </label>
+          {opts.withLor && <TemplatePicker type="lor" label="LOR template" templates={templates} value={opts.lorTemplateId} onChange={(v) => setOpts((o) => ({ ...o, lorTemplateId: v }))} />}
+        </>
+      )}
       <label className="check-row" style={{ margin: "0 0 12px" }}>
         <input type="checkbox" checked={opts.sendEmail} onChange={(e) => setOpts((o) => ({ ...o, sendEmail: e.target.checked }))} />
         <span>Email each one to its student as it is issued (the PDF with signature and stamp)</span>
@@ -643,7 +705,7 @@ function SettingsPanel({ settings, onChange, onError, onSaved }) {
 }
 
 // ---------- Templates: the wording, per domain ----------
-const KIND_LABEL = { offer_letter: "Offer letter", certificate: "Certificate" };
+const KIND_LABEL = { offer_letter: "Offer letter", certificate: "Certificate", lor: "Letter of Recommendation" };
 const SYNTAX = [
   ["## Heading", "a section heading"],
   ["> Text", "a paragraph in larger type (a certificate's opening)"],
@@ -653,7 +715,7 @@ const SYNTAX = [
   ["{name}", "a detail of the document (list below) — a line whose detail is empty is left out"],
   ["[stipend] Text", "the line only when there is a stipend; [no stipend] Text: only when there is none"],
   ["[college: text]", "inside a line: the text only when the college is filled in"],
-  ["{key_areas}", "certificates, alone on a line: the key areas as bullets"],
+  ["{key_areas}", "certificates and LORs, alone on a line: the key areas as bullets"],
   ["(empty line)", "space between blocks"],
 ];
 
@@ -729,7 +791,8 @@ function TemplatesPanel({ data, onSaved, onError }) {
   };
 
   if (editing) {
-    const cert = editing.type === "certificate";
+    // Certificates and LORs have a title and key areas; offer letters don't.
+    const cert = editing.type !== "offer_letter";
     return (
       <div className="admin-form">
         <h3 style={{ margin: "0 0 6px" }}>{editing.id ? `Edit "${editing.name}"` : `New ${KIND_LABEL[editing.type].toLowerCase()} template`}</h3>
@@ -742,7 +805,7 @@ function TemplatesPanel({ data, onSaved, onError }) {
           <Field label="Used for these domains" hint="Comma-separated, as written on the documents. Empty: only when chosen, or as the default.">
             <input maxLength={1000} value={editing.domains} onChange={set("domains")} placeholder="e.g. Web Development, MERN Stack" />
           </Field>
-          {cert && <Field label="Title at the top"><input maxLength={80} value={editing.title} onChange={set("title")} placeholder="CERTIFICATE OF COMPLETION" /></Field>}
+          {cert && <Field label="Title at the top"><input maxLength={80} value={editing.title} onChange={set("title")} placeholder={editing.type === "lor" ? "LETTER OF RECOMMENDATION" : "CERTIFICATE OF COMPLETION"} /></Field>}
         </div>
         <label className="check-row" style={{ margin: "0 0 14px" }}>
           <input type="checkbox" checked={editing.isDefault} onChange={set("isDefault")} />
@@ -783,12 +846,12 @@ function TemplatesPanel({ data, onSaved, onError }) {
     <div className="admin-form">
       <h3 style={{ margin: "0 0 6px" }}>Templates</h3>
       <p className="form-note" style={{ margin: "0 0 14px" }}>
-        The wording of offer letters and certificates. Give a template the domains it is for; documents for other domains use the default
+        The wording of offer letters, certificates and Letters of Recommendation. Give a template the domains it is for; documents for other domains use the default
         template, or the built-in wording if there is none. Changing a template only affects documents issued afterwards.
       </p>
-      {["offer_letter", "certificate"].map((type) => (
+      {["offer_letter", "certificate", "lor"].map((type) => (
         <div key={type} style={{ marginBottom: 18 }}>
-          <b>{KIND_LABEL[type]}s</b>
+          <b>{type === "lor" ? "Letters of Recommendation" : `${KIND_LABEL[type]}s`}</b>
           <div className="admin-list" style={{ marginTop: 8 }}>
             {templates.filter((t) => t.type === type).map((t) => (
               <div className="admin-row" key={t._id}>

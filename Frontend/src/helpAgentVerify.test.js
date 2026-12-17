@@ -10,8 +10,10 @@ test.each([
   ["what is the QR code on my certificate", "Verify page"],
   ["my certificate shows revoked", "Revoked"],
   ["spelling mistake in my certificate, how to verify correct one", "corrected"],
-  ["I lost my certificate", "as a PDF"],
-  ["how do I get my offer letter", "as a PDF"],
+  ["I lost my certificate", "as PDFs"],
+  ["how do I get my offer letter", "as PDFs"],
+  ["is my LOR genuine? how to verify", "Verify page"],
+  ["when do I get my letter of recommendation", "Letter of Recommendation (LOR)"],
 ])("%s", (q, expected) => { expect(ask(q).text).toContain(expected); });
 test("verify my email stays with account help", () => {
   expect(ask("how do I verify my email")?.text || "").not.toContain("Verify page");

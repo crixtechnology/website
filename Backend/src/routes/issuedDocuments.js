@@ -1,4 +1,4 @@
-// Offer letters & certificates: issued from Admin, checked by anyone.
+// Offer letters, certificates and Letters of Recommendation: issued from Admin, checked by anyone.
 // The rules (numbering, codes, signature, duplicates, the PDF itself) live in
 // utils/issuedDocuments.js.
 //
@@ -6,7 +6,8 @@
 //   GET    /admin/documents                    list + search (no PDFs)
 //   POST   /admin/documents                    issue one
 //   POST   /admin/documents/bulk               Excel/CSV: check (commit=false) or issue rows
-//   POST   /admin/documents/:id/certificate    certificate for an offer letter's intern
+//   POST   /admin/documents/:id/certificate    certificate (+ LOR) for an offer letter's intern
+//   POST   /admin/documents/:id/lor            the LOR for a certificate issued without one
 //   POST   /admin/documents/:id/revoke|restore
 //   POST   /admin/documents/:id/email          (re)send it to the student, with signature and stamp
 //   GET    /admin/documents/:id/pdf            the issued file, exactly as issued
@@ -75,7 +76,7 @@ router.get("/admin/documents", requireAdmin, async (req, res, next) => {
       prisma.issuedDocument.findMany({ where, select: docs.ADMIN_SELECT, orderBy: { createdAt: "desc" }, take: LIST_LIMIT }),
       prisma.issuedDocument.groupBy({ by: ["type", "status"], _count: { _all: true } }),
     ]);
-    const summary = { offer_letter: 0, certificate: 0, revoked: 0 };
+    const summary = { offer_letter: 0, certificate: 0, lor: 0, revoked: 0 };
     for (const c of counts) {
       if (c.status === "revoked") summary.revoked += c._count._all;
       else summary[c.type] += c._count._all;
@@ -212,20 +213,28 @@ router.delete("/admin/documents/templates/:id", requireAdmin, async (req, res, n
 });
 
 // ---- issue one ----
-const FORM_FIELDS = ["type", "templateId", "recipientName", "recipientEmail", "college", "enrollmentNumber", "domain", "position", "mode", "startDate", "endDate", "durationLabel", "issueDate", "stipend", "keyAreas"];
+const FORM_FIELDS = ["type", "templateId", "lorTemplateId", "recipientName", "recipientEmail", "college", "enrollmentNumber", "domain", "position", "mode", "startDate", "endDate", "durationLabel", "issueDate", "stipend", "keyAreas"];
 const pick = (body) => Object.fromEntries(FORM_FIELDS.map((k) => [k, typeof body[k] === "string" ? body[k] : ""]));
 
 function sendIssueResult(res, r) {
   if (r.error) {
     return res.status(r.status || 400).json({ ok: false, error: r.error, duplicate: r.duplicate ? { _id: r.duplicate.id, refNo: r.duplicate.refNo } : undefined });
   }
-  res.status(201).json({ ok: true, document: docs.adminView(r.document) });
+  res.status(201).json({
+    ok: true,
+    document: docs.adminView(r.document),
+    // A certificate's Letter of Recommendation, issued with it (or why it wasn't).
+    ...(r.lor ? { lor: docs.adminView(r.lor) } : {}),
+    ...(r.lorError ? { lorError: r.lorError } : {}),
+  });
 }
+// withLor: false to issue a certificate without its Letter of Recommendation.
+const issueOptions = (req, b, extra = {}) => ({ admin: req.admin, sendEmail: b.sendEmail !== false, withLor: b.withLor !== false, ...extra });
 
 router.post("/admin/documents", requireAdmin, async (req, res, next) => {
   try {
     // sendEmail: false to issue without emailing it (default: emailed).
-    sendIssueResult(res, await docs.issueDocument(pick(req.body || {}), { admin: req.admin, sendEmail: (req.body || {}).sendEmail !== false }));
+    sendIssueResult(res, await docs.issueDocument(pick(req.body || {}), issueOptions(req, req.body || {})));
   } catch (e) {
     next(e);
   }
@@ -254,8 +263,38 @@ router.post("/admin/documents/:id/certificate", requireAdmin, async (req, res, n
       issueDate: text(b.issueDate),
       keyAreas: text(b.keyAreas),
       templateId: text(b.templateId),
+      lorTemplateId: text(b.lorTemplateId),
     };
-    sendIssueResult(res, await docs.issueDocument(input, { admin: req.admin, offerLetterId: offer.id, sendEmail: b.sendEmail !== false }));
+    sendIssueResult(res, await docs.issueDocument(input, issueOptions(req, b, { offerLetterId: offer.id })));
+  } catch (e) {
+    next(e);
+  }
+});
+
+// The Letter of Recommendation for a certificate that was issued without one.
+router.post("/admin/documents/:id/lor", requireAdmin, async (req, res, next) => {
+  try {
+    const cert = await prisma.issuedDocument.findUnique({ where: { id: req.params.id }, select: docs.ADMIN_SELECT });
+    if (!cert || cert.type !== "certificate") return res.status(404).json({ ok: false, error: "Certificate not found." });
+    if (cert.status !== "valid") return res.status(409).json({ ok: false, error: "That certificate is revoked." });
+    const b = req.body || {};
+    const input = {
+      type: "lor",
+      recipientName: cert.recipientName,
+      recipientEmail: cert.recipientEmail,
+      college: cert.college,
+      enrollmentNumber: cert.enrollmentNumber,
+      domain: cert.domain,
+      position: cert.position,
+      mode: cert.mode,
+      startDate: docs.isoDate(cert.startDate),
+      endDate: docs.isoDate(cert.endDate),
+      durationLabel: cert.durationLabel,
+      issueDate: text(b.issueDate),
+      keyAreas: text(b.keyAreas) || cert.keyAreas,
+      templateId: text(b.templateId),
+    };
+    sendIssueResult(res, await docs.issueDocument(input, issueOptions(req, b)));
   } catch (e) {
     next(e);
   }
@@ -340,7 +379,7 @@ router.get("/admin/documents/:id/pdf", requireAdmin, async (req, res, next) => {
 // time and written straight into the download.
 const ZIP_BATCH = 20;
 const ZIP_FOLDERS = { signed: "With signature and stamp", unsigned: "Without signature and stamp" };
-const typeFolder = (type) => (type === "offer_letter" ? "Offer Letters" : "Certificates");
+const typeFolder = (type) => ({ offer_letter: "Offer Letters", certificate: "Certificates", lor: "Letters of Recommendation" }[type]);
 
 router.post("/admin/documents/zip", requireAdmin, async (req, res, next) => {
   let archive;
@@ -350,7 +389,7 @@ router.post("/admin/documents/zip", requireAdmin, async (req, res, next) => {
     const where = ids.length ? { id: { in: ids } } : listWhere(b);
     if (!ids.length && where.status !== "revoked") where.status = "valid";
     const list = await prisma.issuedDocument.findMany({
-      where, select: { id: true }, orderBy: [{ recipientName: "asc" }, { type: "desc" }, { refNo: "asc" }], take: MAX_ZIP_FILES,
+      where, select: { id: true }, orderBy: [{ recipientName: "asc" }, { type: "asc" }, { refNo: "asc" }] /* offer letter, certificate, LOR */, take: MAX_ZIP_FILES,
     });
     if (!list.length) return res.status(400).json({ ok: false, error: "There are no documents to download." });
 
@@ -436,10 +475,10 @@ function columnsOf(header) {
 function parseBulkOptions(raw) {
   let o = {};
   try { o = raw ? JSON.parse(raw) : {}; } catch (e) { return { error: "Bad options." }; }
-  if (!docs.TYPES.includes(o.type)) return { error: "Choose offer letters or certificates." };
+  if (!docs.TYPES.includes(o.type)) return { error: "Choose offer letters, certificates or Letters of Recommendation." };
   const from = Number.isInteger(o.from) && o.from >= 0 ? o.from : 0;
   const to = Number.isInteger(o.to) && o.to > from ? o.to : MAX_SHEET_ROWS;
-  return { type: o.type, commit: o.commit === true, issueDate: text(o.issueDate), mode: text(o.mode), templateId: text(o.templateId), sendEmail: o.sendEmail !== false, from, to };
+  return { type: o.type, commit: o.commit === true, issueDate: text(o.issueDate), mode: text(o.mode), templateId: text(o.templateId), sendEmail: o.sendEmail !== false, withLor: o.withLor !== false, lorTemplateId: text(o.lorTemplateId), from, to };
 }
 
 router.post(
@@ -469,7 +508,7 @@ router.post(
       const seen = new Map();
       const checked = [];
       for (const cells of rows.slice(1)) {
-        const input = { type: opts.type, issueDate: opts.issueDate, mode: opts.mode, templateId: opts.templateId };
+        const input = { type: opts.type, issueDate: opts.issueDate, mode: opts.mode, templateId: opts.templateId, lorTemplateId: opts.lorTemplateId };
         for (const [field, at] of Object.entries(cols)) {
           const v = cells[at] || "";
           if (v) input[field] = v;
@@ -508,9 +547,9 @@ router.post(
       const results = [];
       for (const r of checked.slice(opts.from, opts.to)) {
         if (r.problems.length) { results.push({ line: r.line, ok: false, error: r.problems.join(" ") }); continue; }
-        const out = await docs.issueDocument(r.input, { admin: req.admin, sendEmail: opts.sendEmail });
+        const out = await docs.issueDocument(r.input, { admin: req.admin, sendEmail: opts.sendEmail, withLor: opts.withLor });
         if (out.error) results.push({ line: r.line, ok: false, error: out.error });
-        else results.push({ line: r.line, ok: true, document: docs.adminView(out.document) });
+        else results.push({ line: r.line, ok: true, document: docs.adminView(out.document), ...(out.lor ? { lor: docs.adminView(out.lor) } : {}), ...(out.lorError ? { lorError: out.lorError } : {}) });
       }
       res.json({ ok: true, total: checked.length, results });
     } catch (e) {

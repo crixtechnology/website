@@ -1017,6 +1017,8 @@ model AccountDeletion {
 enum IssuedDocumentType {
   offer_letter
   certificate
+  // Letter of Recommendation: issued with the certificate (CRIX/LOR/… series).
+  lor
 }
 
 enum IssuedDocumentStatus {

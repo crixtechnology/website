@@ -5,7 +5,8 @@
 // fake or an edited copy is caught:
 //
 //   Reference no.   CRIX/INT/<yyyy>/<mm>/<serial> (offer letter) or
-//                   CRIX/CERT/<yyyy>/<mm>/<serial> (certificate): one running
+//                   CRIX/CERT/<yyyy>/<mm>/<serial> (certificate) or
+//                   CRIX/LOR/<yyyy>/<mm>/<serial> (Letter of Recommendation): one running
 //                   series per kind, never reset, unique in the database.
 //                   Five digits, so they never clash with the four-digit
 //                   numbers on letters made with the old Word tool.
@@ -36,9 +37,11 @@ const { prisma } = require("../db");
 const { COMPANY } = require("./companyInfo");
 const templates = require("./documentTemplates");
 
-const TYPES = ["offer_letter", "certificate"];
-const TYPE_LABELS = { offer_letter: "Offer Letter", certificate: "Certificate of Completion" };
-const TYPE_CODES = { offer_letter: "INT", certificate: "CERT" };
+const TYPES = ["offer_letter", "certificate", "lor"];
+const TYPE_LABELS = { offer_letter: "Offer Letter", certificate: "Certificate of Completion", lor: "Letter of Recommendation" };
+const TYPE_CODES = { offer_letter: "INT", certificate: "CERT", lor: "LOR" };
+// In file names and the zip's folders.
+const KIND_FILE = { offer_letter: "Offer Letter", certificate: "Certificate", lor: "Letter of Recommendation" };
 const MODES = ["Online (Remote)", "Offline (On-site)", "Hybrid"];
 const counterName = (type) => `document_${TYPE_CODES[type]}`;
 
@@ -558,7 +561,7 @@ function renderBody(w, body) {
 // certificate, its title), then the body, then the signature block.
 function writeDocument(w, d, content) {
   const doc = w.doc;
-  const title = content.title || (d.type === "certificate" ? "CERTIFICATE OF COMPLETION" : "");
+  const title = content.title || (d.type === "certificate" ? "CERTIFICATE OF COMPLETION" : d.type === "lor" ? "LETTER OF RECOMMENDATION" : "");
   if (title) {
     const size = d.type === "certificate" ? 22 : 16;
     w.y += 4;
@@ -669,7 +672,7 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 function validateInput(input = {}) {
   const errors = [];
   const type = String(input.type || "");
-  if (!TYPES.includes(type)) errors.push("Choose offer letter or certificate.");
+  if (!TYPES.includes(type)) errors.push("Choose offer letter, certificate or Letter of Recommendation.");
   const v = {
     type,
     recipientName: normName(input.recipientName ?? input.name),
@@ -701,7 +704,7 @@ function validateInput(input = {}) {
     if (v[k] && v[k].length > max) errors.push(`${k === "recipientName" ? "Name" : k} is too long (up to ${max} characters).`);
   }
   if (type === "offer_letter") v.keyAreas = "";
-  if (type === "certificate") v.stipend = "";
+  if (type !== "offer_letter") v.stipend = "";
   return { value: v, errors };
 }
 
@@ -741,18 +744,21 @@ function placeholderValues(v) {
   };
 }
 
-// Emails a document to its student with the PDF that has the signature and
-// stamp (never the unsigned copy), and records how it went. Never throws: an
-// email problem must not undo issuing. Returns { sent, error }.
-async function emailDocument(id) {
-  const row = await prisma.issuedDocument.findUnique({ where: { id } });
-  if (!row) return { sent: false, error: "Document not found." };
-  if (row.status !== "valid") return { sent: false, error: "A revoked document isn't emailed." };
+// Emails documents to their student — in ONE email when several were issued
+// together (a certificate and its Letter of Recommendation) — with the PDFs
+// that have the signature and stamp (never the unsigned copies), and records
+// how it went on each. Never throws: an email problem must not undo issuing.
+// Returns { sent, error }.
+async function emailDocuments(ids) {
+  const found = await prisma.issuedDocument.findMany({ where: { id: { in: ids } } });
+  const rows = ids.map((id) => found.find((r) => r.id === id)).filter(Boolean);
+  if (!rows.length) return { sent: false, error: "Document not found." };
+  if (rows.some((r) => r.status !== "valid")) return { sent: false, error: "A revoked document isn't emailed." };
   let result;
   try {
     const { sendIssuedDocumentEmail } = require("./mailer");
     result = await sendIssuedDocumentEmail({
-      doc: {
+      docs: rows.map((row) => ({
         type: row.type,
         recipientName: row.recipientName,
         recipientEmail: row.recipientEmail,
@@ -763,21 +769,41 @@ async function emailDocument(id) {
         position: row.position,
         period: `${fmtDate(row.startDate)} to ${fmtDate(row.endDate)}`,
         issueDate: fmtDate(row.issueDate),
-      },
-      pdfBuffer: Buffer.from(row.pdf),
-      fileName: studentFileName(row),
+      })),
+      verifyPageUrl: `${siteUrl()}/verify`,
+      files: rows.map((row) => ({ fileName: studentFileName(row), pdfBuffer: Buffer.from(row.pdf) })),
     });
   } catch (e) {
     result = { sent: false, reason: e.message || "The email could not be sent." };
   }
   const error = result && result.sent ? "" : String((result && result.reason) || "The email could not be sent.").slice(0, 255);
-  await prisma.issuedDocument.update({ where: { id }, data: error ? { emailError: error } : { emailedAt: new Date(), emailError: "" } });
-  if (error) console.error(`[documents] ${row.refNo} not emailed: ${error}`);
+  await prisma.issuedDocument.updateMany({ where: { id: { in: rows.map((r) => r.id) } }, data: error ? { emailError: error } : { emailedAt: new Date(), emailError: "" } });
+  if (error) console.error(`[documents] ${rows.map((r) => r.refNo).join(", ")} not emailed: ${error}`);
   return { sent: !error, error };
 }
+const emailDocument = (id) => emailDocuments([id]);
 
 // sendEmail (default on): email it to the student once issued.
-async function issueDocument(input, { admin, offerLetterId = null, sendEmail = true } = {}) {
+// withLor (certificates, default on): also issue the student's Letter of
+// Recommendation, with the same details, and email the two together.
+// Returns { document, lor?, lorError? } or { error, status, duplicate }.
+async function issueDocument(input, options = {}) {
+  const { sendEmail = true, withLor = true } = options;
+  const alsoLor = withLor && input.type === "certificate";
+  const main = await issueOne(input, { ...options, sendEmail: sendEmail && !alsoLor });
+  if (main.error || !alsoLor) return main;
+  const lorInput = { ...input, type: "lor", templateId: input.lorTemplateId || "" };
+  const lor = await issueOne(lorInput, { admin: options.admin, sendEmail: false });
+  const ids = [main.document.id, ...(lor.document ? [lor.document.id] : [])];
+  if (sendEmail) await emailDocuments(ids);
+  const reread = (id) => prisma.issuedDocument.findUnique({ where: { id }, select: ADMIN_SELECT });
+  return {
+    document: await reread(main.document.id),
+    ...(lor.document ? { lor: await reread(lor.document.id) } : { lorError: lor.error }),
+  };
+}
+
+async function issueOne(input, { admin, offerLetterId = null, sendEmail = true } = {}) {
   const { value: v, errors } = validateInput(input);
   if (errors.length) return { error: errors.join(" "), status: 400 };
   const dup = await findDuplicate(v);
@@ -790,7 +816,14 @@ async function issueDocument(input, { admin, offerLetterId = null, sendEmail = t
   }
   const picked = await templates.pickTemplate(v.type, v.domain, input.templateId);
   if (picked.error) return { error: picked.error, status: 400 };
-  const filled = templates.fillTemplate(picked.template, placeholderValues(v), v.keyAreas);
+  // An LOR without key areas of its own, whose template isn't one written for
+  // this domain, uses the key areas of the domain's certificate template.
+  let keyAreas = v.keyAreas;
+  if (v.type === "lor" && !keyAreas && !(picked.template.id && picked.template.domains)) {
+    const certTpl = (await templates.pickTemplate("certificate", v.domain, "")).template;
+    if (certTpl && certTpl.id && certTpl.keyAreas) keyAreas = certTpl.keyAreas;
+  }
+  const filled = templates.fillTemplate(picked.template, placeholderValues(v), keyAreas);
   const settings = await getDocumentSettings();
   const user = await prisma.user.findUnique({ where: { email: v.recipientEmail }, select: { id: true } });
   const name = counterName(v.type);
@@ -1003,8 +1036,8 @@ function verifyView(row, { variant = "" } = {}) {
 }
 
 // "Riya Sharma - Offer Letter - CRIX-INT-2026-12-00001.pdf": by the student's name first.
-const studentFileName = (row) => `${normName(row.recipientName).replace(/[^A-Za-z0-9 .-]/g, "").trim() || "Student"} - ${row.type === "offer_letter" ? "Offer Letter" : "Certificate"} - ${row.refNo.replace(/\//g, "-")}.pdf`;
-const fileName = (row) => `${row.type === "offer_letter" ? "Offer Letter" : "Certificate"} - ${normName(row.recipientName).replace(/[^A-Za-z0-9 .-]/g, "")} - ${row.refNo.replace(/\//g, "-")}.pdf`;
+const studentFileName = (row) => `${normName(row.recipientName).replace(/[^A-Za-z0-9 .-]/g, "").trim() || "Student"} - ${KIND_FILE[row.type]} - ${row.refNo.replace(/\//g, "-")}.pdf`;
+const fileName = (row) => `${KIND_FILE[row.type]} - ${normName(row.recipientName).replace(/[^A-Za-z0-9 .-]/g, "")} - ${row.refNo.replace(/\//g, "-")}.pdf`;
 
 module.exports = {
   TYPES, TYPE_LABELS, MODES, DEFAULT_KEY_AREAS: templates.DEFAULT_KEY_AREAS, previewPdf, placeholderValues,
@@ -1015,5 +1048,5 @@ module.exports = {
   generateVerifyCode, normalizeCode, displayCode, formatRefNo, dedupeKey,
   canonicalContent, sha256, signRecord, recordIntact,
   buildPdf, validateInput, findDuplicate, issueDocument, catchUpCounter,
-  adminView, verifyView, fileName, studentFileName, ensurePlainPdf, plainIntact, emailDocument,
+  adminView, verifyView, fileName, studentFileName, ensurePlainPdf, plainIntact, emailDocument, emailDocuments, KIND_FILE,
 };

@@ -1,4 +1,4 @@
-// The wording of offer letters and certificates (Admin → Letters &
+// The wording of offer letters, certificates and Letters of Recommendation (Admin → Letters &
 // certificates → Templates). Each domain can have its own template; a document
 // uses the template whose domains include its domain, else the kind's default,
 // else the built-in wording below. When a document is issued, the template is
@@ -43,7 +43,7 @@ const PLACEHOLDERS = {
   end_date: "e.g. 14 March 2027",
   issue_date: "The document's date",
   stipend: "Offer letters: the stipend, empty if unpaid",
-  key_areas: "Certificates, alone on a line: the key areas as bullets",
+  key_areas: "Certificates and LORs, alone on a line: the key areas as bullets",
   company_email: COMPANY.email,
 };
 const NAMES = Object.keys(PLACEHOLDERS);
@@ -54,6 +54,9 @@ const DEFAULT_KEY_AREAS = [
   "Problem-solving, debugging and following professional development practices.",
   "Collaboration, communication and version control with Git/GitHub.",
 ];
+
+const KINDS = ["offer_letter", "certificate", "lor"];
+const KIND_NAMES = { offer_letter: "offer letter", certificate: "certificate", lor: "Letter of Recommendation" };
 
 const BUILT_IN = {
   offer_letter: {
@@ -113,6 +116,23 @@ During the internship, they demonstrated strong dedication, professionalism, dis
 
 We congratulate them on this achievement and wish them continued success in their future endeavors.`,
   },
+  lor: {
+    name: "Built-in Letter of Recommendation",
+    title: "LETTER OF RECOMMENDATION",
+    keyAreas: DEFAULT_KEY_AREAS.join("\n"),
+    body: `**To Whom It May Concern,**
+
+It is my pleasure to recommend **{name}**[college:, a student of **{college}**], who completed {a_duration} {mode_word} internship at CRIX Technology as a **{position}**, from **{start_date}** to **{end_date}**.
+
+During the internship, {name} worked on real-world projects in **{domain}** under the guidance of our mentors, and consistently delivered work of a good standard.
+
+## Key Areas of Work:
+{key_areas}
+
+{name} showed sincerity, discipline, good communication and a keen willingness to learn, and worked well both independently and as part of a team. These qualities, along with the practical skills gained during the internship, will be an asset to any organisation or programme {name} joins.
+
+I recommend {name} without reservation and wish them every success. For any further information, please contact us at {company_email}.`,
+  },
 };
 
 // ---------------------------------------------------------------------------
@@ -127,7 +147,7 @@ const splitDomains = (s) => [...new Set(String(s || "").split(/[,\n]/).map((d) =
 // Returns { value } (cleaned) or { error }.
 function validateTemplate(input = {}, { requireName = true } = {}) {
   const type = String(input.type || "");
-  if (!["offer_letter", "certificate"].includes(type)) return { error: "Choose offer letter or certificate." };
+  if (!KINDS.includes(type)) return { error: "Choose offer letter, certificate or Letter of Recommendation." };
   const name = String(input.name || "").trim().replace(/\s+/g, " ");
   if (requireName && (!name || name.length > 80)) return { error: "Give the template a name (up to 80 characters)." };
   const body = String(input.body || "").replace(/\r\n?/g, "\n").replace(/\t/g, "  ").trim();
@@ -162,8 +182,9 @@ function validateTemplate(input = {}, { requireName = true } = {}) {
   if (unknown.size) {
     return { error: `Unknown name${unknown.size === 1 ? "" : "s"}: ${[...unknown].map((n) => `{${n}}`).join(", ")}. Use one of: ${NAMES.map((n) => `{${n}}`).join(", ")}.` };
   }
-  if (type === "offer_letter" && /\{key_areas\}/i.test(body)) return { error: "{key_areas} is for certificates only." };
-  return { value: { type, name, title: type === "certificate" ? title : "", domains: domainsText, body, keyAreas: type === "certificate" ? keyAreas : "", isDefault: input.isDefault === true } };
+  if (type === "offer_letter" && /\{key_areas\}/i.test(body)) return { error: "{key_areas} is for certificates and Letters of Recommendation only." };
+  const titled = type !== "offer_letter";
+  return { value: { type, name, title: titled ? title : "", domains: domainsText, body, keyAreas: titled ? keyAreas : "", isDefault: input.isDefault === true } };
 }
 
 // ---------------------------------------------------------------------------
@@ -266,7 +287,7 @@ async function saveTemplate(input, id = null) {
     if (!saved) return { error: "Template not found.", status: 404 };
     return { template: view(saved) };
   } catch (e) {
-    if (e && e.code === "P2002") return { error: `There is already a ${value.type === "offer_letter" ? "offer letter" : "certificate"} template called "${value.name}".`, status: 409 };
+    if (e && e.code === "P2002") return { error: `There is already a ${KIND_NAMES[value.type]} template called "${value.name}".`, status: 409 };
     throw e;
   }
 }
@@ -277,7 +298,7 @@ async function deleteTemplate(id) {
 }
 
 module.exports = {
-  PLACEHOLDERS, BUILT_IN, DEFAULT_KEY_AREAS, MAX_BODY,
+  KINDS, KIND_NAMES, PLACEHOLDERS, BUILT_IN, DEFAULT_KEY_AREAS, MAX_BODY,
   validateTemplate, fillTemplate, keyAreaList, splitDomains,
   listTemplates, builtInView, pickTemplate, saveTemplate, deleteTemplate,
 };
