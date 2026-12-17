@@ -22,6 +22,7 @@ const AdminTestQuestions = lazy(() => import("./pages/admin/AdminTestQuestions.j
 const AdminApplicants = lazy(() => import("./pages/admin/AdminApplicants.jsx"));
 const AdminCareerSettings = lazy(() => import("./pages/admin/AdminCareerSettings.jsx"));
 const AdminStudentImport = lazy(() => import("./pages/admin/AdminStudentImport.jsx"));
+const AdminDocuments = lazy(() => import("./pages/admin/AdminDocuments.jsx"));
 
 const ROUTES = [
   ["/admin", AdminDashboard],
@@ -42,6 +43,7 @@ const ROUTES = [
   ["/admin/applicants", AdminApplicants],
   ["/admin/careers-settings", AdminCareerSettings],
   ["/admin/import-students", AdminStudentImport],
+  ["/admin/documents", AdminDocuments],
 ];
 
 function RouteLoading() {

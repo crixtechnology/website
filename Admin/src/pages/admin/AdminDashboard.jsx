@@ -21,6 +21,7 @@ const TILE_ICONS = {
   "Job openings": <path d="M3 8h18v12H3z M8 8V6a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2 M12 12v4 M10 14h4" />,
   "Job applicants": <path d="M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6 M16 11l2 2 4-4" />,
   "Question bank": <path d="M5 4h14v16H5z M9 9a3 3 0 1 1 4 2.8c-.7.3-1 .8-1 1.5 M12 16.5h.01" />,
+  "Letters & certificates": <path d="M6 3h9l4 4v14H6z M15 3v4h4 M9 11h7 M9 14.5h7 M14.5 18.5l1.5 1.5 3-3" />,
   "Careers settings": <path d="M4 7h10 M18 7h2 M4 17h2 M10 17h10 M14 7a2 2 0 1 0 4 0 2 2 0 0 0-4 0z M6 17a2 2 0 1 0 4 0 2 2 0 0 0-4 0z" />,
   default: <path d="M5 12h14" />,
 };
@@ -94,6 +95,7 @@ export default function AdminDashboard() {
       to: "/admin/courses",
     },
     { label: "Users", value: stats.users, sub: "all accounts", to: "/admin/users" },
+    { label: "Letters & certificates", value: "Issue", sub: "offer letters & certificates with ref no., QR and verification", to: "/admin/documents" },
     { label: "Import students", value: "Upload", sub: "Excel sheet → accounts + their domain's aptitude test", to: "/admin/import-students" },
     { label: "Subscriptions", value: stats.enrollments, sub: "paid & granted", to: "/admin/students" },
     { label: "Live class schedule", value: "Manage", sub: "Google Meet sessions", to: "/admin/lectures" },

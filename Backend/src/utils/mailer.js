@@ -500,6 +500,78 @@ async function sendReceiptEmail({ receipt, pdfBuffer }) {
   });
 }
 
+// ---------- offer letter / certificate / Letter of Recommendation, issued ----------
+// Sent when Admin → Letters & certificates issues them (or resends one), with
+// the PDFs that carry the signature and stamp attached — never the unsigned
+// copies. A certificate and its Letter of Recommendation go in one email.
+// docs: [{ type, recipientName, recipientEmail, refNo, verifyCode (display
+// form), verifyUrl, domain, position, period, issueDate }] — one student;
+// files: [{ fileName, pdfBuffer }], in the same order.
+const DOC_NAMES = { offer_letter: "offer letter", certificate: "certificate", lor: "Letter of Recommendation" };
+const DOC_LABELS = { offer_letter: "Offer letter", certificate: "Certificate", lor: "Letter of Recommendation" };
+
+async function sendIssuedDocumentEmail({ docs, files, verifyPageUrl }) {
+  const first = docs && docs[0];
+  if (!first || !first.recipientEmail) return { sent: false, reason: "No email address on this document" };
+  const offer = docs.every((d) => d.type === "offer_letter");
+  const names = docs.map((d) => DOC_NAMES[d.type]);
+  const list = names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+  const several = docs.length > 1;
+  const name = first.recipientName || "there";
+  const title = several ? "Your documents" : `Your ${list}`;
+  const verifyLink = several ? (verifyPageUrl || first.verifyUrl.replace(/\/[^/]+$/, "")) : first.verifyUrl;
+  const opening = offer
+    ? `Hi ${escapeHtml(name)}, congratulations! Your offer letter for the <strong>${escapeHtml(first.domain)}</strong> internship at Crix Technology is attached to this email.`
+    : `Hi ${escapeHtml(name)}, congratulations on completing your <strong>${escapeHtml(first.domain)}</strong> internship at Crix Technology! Your ${escapeHtml(list)} ${several ? "are" : "is"} attached to this email.`;
+  const rows = [
+    ["Position", escapeHtml(first.position)],
+    ["Period", escapeHtml(first.period)],
+    ...docs.flatMap((d) => [
+      [`${DOC_LABELS[d.type]} — ref. no.`, escapeHtml(d.refNo)],
+      [`${DOC_LABELS[d.type]} — verification code`, escapeHtml(d.verifyCode)],
+    ]),
+    ["Issued on", escapeHtml(first.issueDate)],
+  ];
+  const html = layout({
+    preheader: offer
+      ? `Your offer letter for the ${first.domain} internship is attached.`
+      : `Your ${list} for the ${first.domain} internship ${several ? "are" : "is"} attached.`,
+    title,
+    content:
+      paragraph(opening) +
+      detailsBox(rows) +
+      paragraph(`Anyone — a college or an employer — can check that ${several ? "each one" : "it"} is genuine by scanning the QR code on it, or on our Verify page with the verification code.`) +
+      button(several ? "Verify a document" : `Verify this ${list}`, verifyLink) +
+      noteBox(`Keep the attached PDF${several ? "s" : ""} exactly as ${several ? "they are" : "it is"}. ${several ? "They are" : "It is"} locked against editing, and a changed copy no longer matches our record.`) +
+      (offer ? paragraph("To accept, reply to this email with a signed copy of the letter within 7 days, as the letter explains.") : "") +
+      paragraph("If any detail is wrong, reply to this email and we'll issue a corrected one.", `font-size:13px;color:${BRAND.muted}`),
+  });
+  const text =
+    `Hi ${name},\n\n` +
+    (offer
+      ? `Congratulations! Your offer letter for the ${first.domain} internship at Crix Technology is attached.\n\n`
+      : `Congratulations on completing your ${first.domain} internship at Crix Technology! Your ${list} ${several ? "are" : "is"} attached.\n\n`) +
+    `Position: ${first.position}\nPeriod: ${first.period}\n` +
+    docs.map((d) => `${DOC_LABELS[d.type]}: ref. no. ${d.refNo}, verification code ${d.verifyCode}`).join("\n") +
+    `\nIssued on: ${first.issueDate}\n\n` +
+    `Anyone can check ${several ? "each one" : "it"} is genuine by scanning its QR code, or at ${verifyLink}\n` +
+    `Keep the attached PDF${several ? "s" : ""} exactly as ${several ? "they are" : "it is"}: a changed copy no longer matches our record.\n` +
+    (offer ? "To accept, reply with a signed copy of the letter within 7 days, as the letter explains.\n" : "") +
+    `If any detail is wrong, reply to this email and we'll issue a corrected one.` + TEXT_SIGNOFF;
+  const subject = offer
+    ? `Your offer letter from Crix Technology — ${first.refNo}`
+    : several
+      ? `Your ${list} from Crix Technology`
+      : `Your ${first.type === "lor" ? "Letter of Recommendation" : "internship certificate"} from Crix Technology — ${first.refNo}`;
+  return deliver({
+    to: first.recipientEmail,
+    subject,
+    text,
+    html,
+    attachments: files.map((f) => ({ filename: f.fileName, content: f.pdfBuffer, contentType: "application/pdf" })),
+  });
+}
+
 // ---------- welcome: a new account ----------
 // Sent once when an account is created (the login form or Google). Points to
 // the one step every purchase needs — a full name and phone in Profile — and,
@@ -868,6 +940,7 @@ Amount: ${fmtRupees(amount)}
 }
 
 module.exports = {
+  sendIssuedDocumentEmail,
   sendReferralPayoutRequestedEmail,
   sendReferralPayoutPaidEmail,
   sendAccountDeletedEmail,

@@ -37,7 +37,13 @@ async function parseXlsx(buffer) {
   const rows = [];
   sheet.eachRow({ includeEmpty: false }, (row, rowNumber) => {
     const cells = [];
-    for (let c = 1; c <= row.cellCount; c++) cells.push(String(row.getCell(c).text ?? "").trim());
+    for (let c = 1; c <= row.cellCount; c++) {
+      const cell = row.getCell(c);
+      // A real date cell comes out as YYYY-MM-DD, not as its display text: that
+      // text follows the sheet's number format (7/1/2026 — July or January?).
+      if (cell.value instanceof Date && !Number.isNaN(cell.value.getTime())) cells.push(cell.value.toISOString().slice(0, 10));
+      else cells.push(String(cell.text ?? "").trim());
+    }
     cells.line = rowNumber;
     rows.push(cells);
   });

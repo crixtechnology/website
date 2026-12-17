@@ -687,3 +687,64 @@ export const adminExportJobApplications = (filters) => adminFile(`/admin/job-app
 export const adminGetTestSnapshot = (id) => adminFile(`/admin/test-snapshots/${id}`, "Could not load this snapshot");
 export const adminGetApplicationCv = (id) => adminFile(`/admin/job-applications/${id}/cv`, "Could not load this CV");
 
+
+// ---------- Letters & certificates (offer letters, completion certificates) ----------
+export const adminGetDocuments = (filters) => adminCall(`/admin/documents${qs(filters)}`, {}, "Could not load the documents");
+export const adminIssueDocument = (payload) => adminCall("/admin/documents", jsonBody("POST", payload), "Could not issue the document");
+// The certificate for an offer letter's intern. payload: { keyAreas, issueDate, endDate }
+// The Letter of Recommendation for a certificate issued without one. payload: { issueDate, keyAreas, templateId, sendEmail }
+export const adminIssueLorFor = (certificateId, payload) => adminCall(`/admin/documents/${certificateId}/lor`, jsonBody("POST", payload), "Could not issue the Letter of Recommendation");
+export const adminIssueCertificateFor = (offerId, payload) => adminCall(`/admin/documents/${offerId}/certificate`, jsonBody("POST", payload), "Could not issue the certificate");
+// (Re)send a document to its student by email, with signature and stamp.
+export const adminEmailDocument = (id) => adminCall(`/admin/documents/${id}/email`, jsonBody("POST", {}), "Could not send the email");
+export const adminRevokeDocument = (id, reason) => adminCall(`/admin/documents/${id}/revoke`, jsonBody("POST", { reason }), "Could not revoke it");
+export const adminRestoreDocument = (id) => adminCall(`/admin/documents/${id}/restore`, jsonBody("POST", {}), "Could not restore it");
+// `options`: { type, commit, issueDate, mode, from, to }. commit false only checks the file.
+export const adminBulkDocuments = (file, options) =>
+  adminCall(`/admin/documents/bulk${qs({ options: JSON.stringify(options) })}`, { method: "POST", body: file, headers: { "Content-Type": "application/octet-stream" } }, "Could not upload the file");
+export const adminGetDocumentSettings = () => adminCall("/admin/documents/settings", {}, "Could not load the settings");
+export const adminSaveSignatory = (payload) => adminCall("/admin/documents/settings", jsonBody("PUT", payload), "Could not save");
+// which: "signature" | "stamp". image: a data URL.
+export const adminSetDocumentImage = (which, image) => adminCall(`/admin/documents/settings/${which}`, jsonBody("PUT", { image }), "Could not save the image");
+export const adminRemoveDocumentImage = (which) => adminCall(`/admin/documents/settings/${which}`, { method: "DELETE" }, "Could not remove the image");
+export const adminResetDocumentImage = (which) => adminCall(`/admin/documents/settings/${which}/reset`, jsonBody("POST", {}), "Could not restore the image");
+// unsigned: the copy without signature and stamp.
+export const adminGetDocumentPdf = (id, { unsigned = false } = {}) =>
+  adminFile(`/admin/documents/${id}/pdf${unsigned ? "?variant=unsigned" : ""}`, "Could not download the PDF");
+// One .zip with every document in both versions (with and without signature and
+// stamp), named by student. `which`: { ids } for ticked ones, else the list's
+// filters { q, type, status } — {} for all (revoked ones only when asked for).
+export async function adminGetDocumentsZip(which = {}) {
+  try {
+    const res = await authFetch("/admin/documents/zip", { method: "POST", body: JSON.stringify(Array.isArray(which) ? { ids: which } : which) });
+    if (res.status === 401) adminLogout();
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      return { ok: false, error: data.error || "Could not download the files" };
+    }
+    const named = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") || "");
+    return { ok: true, blob: await res.blob(), filename: named ? named[1] : "Crix-letters-and-certificates.zip" };
+  } catch (e) {
+    return { ok: false, error: "Could not download the files" };
+  }
+}
+
+// Templates: the wording of offer letters and certificates, per domain.
+export const adminGetDocTemplates = () => adminCall("/admin/documents/templates", {}, "Could not load the templates");
+export const adminSaveDocTemplate = (id, payload) =>
+  adminCall(id ? `/admin/documents/templates/${id}` : "/admin/documents/templates", jsonBody(id ? "PUT" : "POST", payload), "Could not save the template");
+export const adminDeleteDocTemplate = (id) => adminCall(`/admin/documents/templates/${id}`, { method: "DELETE" }, "Could not delete the template");
+// A template filled in with sample details, as a PDF marked "PREVIEW - NOT VALID". Answers { ok, blob }.
+export async function adminPreviewDocTemplate(payload) {
+  try {
+    const res = await authFetch("/admin/documents/templates/preview", { method: "POST", body: JSON.stringify(payload) });
+    if (res.status === 401) adminLogout();
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      return { ok: false, error: data.error || "Could not make the preview" };
+    }
+    return { ok: true, blob: await res.blob() };
+  } catch (e) {
+    return { ok: false, error: "Could not make the preview" };
+  }
+}

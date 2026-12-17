@@ -847,3 +847,25 @@ export const submitTest = (attemptId, sessionId) => testCall(`/me/test/${attempt
 // `blob` is a JPEG; `flag` is "" | "no_face" | "multiple_faces".
 export const uploadTestSnapshot = (attemptId, sessionId, blob, flag) =>
   testCall(`/me/test/${attemptId}/snapshots`, { body: blob, raw: true, sessionId, headers: { "Content-Type": "image/jpeg", ...(flag ? { "X-Face-Flag": flag } : {}) } });
+
+// ---------- Offer letters & certificates: checking them (public, no login) ----------
+// What Crix issued under a verification code (the QR code opens /verify/<code>).
+// Answers { ok, document } or { ok: false, result: "not_found", error }.
+export async function verifyDocumentCode(code) {
+  if (!API) return { ok: false, error: "Backend not configured yet." };
+  try {
+    return await getJsonWhileWaking(`${API}/documents/verify/${encodeURIComponent(code)}`);
+  } catch (e) {
+    return { ok: false, error: "Couldn't reach the server. Please try again." };
+  }
+}
+
+// Is this PDF byte-for-byte a file Crix issued? Answers { ok, match, document? , message? }.
+export async function verifyDocumentFile(file) {
+  if (!API) return { ok: false, error: "Backend not configured yet." };
+  try {
+    return await getJsonWhileWaking(`${API}/documents/verify-file`, { method: "POST", headers: { "Content-Type": "application/pdf" }, body: file });
+  } catch (e) {
+    return { ok: false, error: "Couldn't reach the server. Please try again." };
+  }
+}

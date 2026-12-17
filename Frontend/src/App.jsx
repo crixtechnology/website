@@ -40,6 +40,8 @@ const ROUTE_LOADERS = {
   // Public, but its code (application, payment, the test's rules) is only needed there.
   "/careers": () => import("./pages/Careers.jsx"),
   "/free-internships": () => import("./pages/FreeInternships.jsx"),
+  // Checking an offer letter / certificate (pages/Documents.jsx).
+  "/verify": () => import("./pages/Documents.jsx"),
 };
 registerPrefetch(ROUTE_LOADERS);
 
@@ -49,6 +51,7 @@ const Profile = lazy(ROUTE_LOADERS["/profile"]);
 const AptitudeTest = lazy(ROUTE_LOADERS["/test/"]);
 const Careers = lazy(ROUTE_LOADERS["/careers"]);
 const FreeInternships = lazy(ROUTE_LOADERS["/free-internships"]);
+const VerifyDocument = lazy(() => ROUTE_LOADERS["/verify"]().then((m) => ({ default: m.VerifyDocument })));
 
 
 // Matches the "Loading..." convention every data-fetching page here already
@@ -214,6 +217,11 @@ export default function App() {
             <Route path="/careers" element={<Careers />} />
             <Route path="/free-internships" element={<FreeInternships />} />
             <Route path="/bca-internships" element={<Navigate to="/free-internships" replace />} />
+            {/* Offer letters & certificates: anyone checks one by its code, QR code or PDF. */}
+            <Route path="/verify" element={<VerifyDocument />} />
+            <Route path="/verify/:code" element={<VerifyDocument />} />
+            {/* The old "My documents" page was folded into Verify. */}
+            <Route path="/my-documents" element={<Navigate to="/verify" replace />} />
             {/* Short addresses people type for the legal pages. */}
             <Route path="/terms" element={<Navigate to="/terms-of-service" replace />} />
             <Route path="/privacy" element={<Navigate to="/privacy-policy" replace />} />

@@ -100,6 +100,8 @@ async function clearTestDb() {
   await prisma.course.deleteMany();
   await prisma.contact.deleteMany();
   await prisma.service.deleteMany();
+  await prisma.issuedDocument.deleteMany();
+  await prisma.documentTemplate.deleteMany();
   await prisma.counter.deleteMany();
   await prisma.user.deleteMany();
 }

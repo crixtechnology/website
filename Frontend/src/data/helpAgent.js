@@ -78,6 +78,9 @@ const WORDS = {
   services: ["it service", "it services", "website", "web site", "app ", "application", "ecommerce", "e commerce", "online store", "shop", "seo", "marketing", "chatbot", "software", "crm", "erp", "redesign", "business", "client", "project", "quote", "develop", "build my", "make my"],
   payments: ["payment", "pay ", "paid", "refund", "money", "deducted", "debited", "upi", "card", "razorpay", "receipt", "invoice", "gst", "transaction", "failed"],
   account: ["account", "login", "log in", "signin", "sign in", "password", "otp", "profile", "logout", "logged out", "email change", "delete my"],
+  // Checking an offer letter / certificate (the /verify page).
+  verify: ["verify", "verification", "verifie", "genuine", "authentic", "fake", "forged", "forgery", "duplicate", "real or", "is it real", "qr", "reference number", "ref no", "reference no", "revoked", "valid or", "check my certificate", "check certificate", "check the certificate", "check my offer", "check offer"],
+  document: ["certificate", "offer letter", "letter", "lor", "recommendation", "document", "qr", "reference number", "ref no", "reference no", "crix int", "crix cert", "crix lor"],
   wallet: ["wallet", "credit", "bonus", "refer", "referral", "referal", "invite", "earn", "withdraw", "commission"],
   price: ["price", "fee", "fees", "cost", "how much", "charges", "charge", "kitna", "rupees", "₹", "free"],
   apply: ["apply", "how do i join", "how to join", "register", "enrol", "enroll", "buy", "purchase", "sign up", "signup"],
@@ -400,6 +403,17 @@ export function respond(state, text, ctx = {}) {
   if (has(n, ["other tracks", "all programs", "show everything", "everything"])) return out(allProgramsReply(ctx), "programs");
   if (has(n, WORDS.human) && !has(n, ["change my phone", "change phone", "update phone", "phone number change"])) {
     return out(handoffReply({ topic: ctxTopic }), ctxTopic);
+  }
+
+  // "Is this certificate genuine?", "how do I verify an offer letter", "scan the QR":
+  // the Verify page. Needs a document word too, so "verify my email" stays with
+  // account help.
+  if (has(n, WORDS.verify) && has(n, WORDS.document)) {
+    if (has(n, ["wrong", "mistake", "spelling", "incorrect", "correct ", "revoked", "invalid", "not valid"])) return out(answerFor("i-docs-wrong"), "programs");
+    return out(answerFor("i-verify"), "programs");
+  }
+  if (has(n, WORDS.document) && has(n, ["get my", "receive", "download", "lost", "send me", "copy of", "where is my", "not received", "didn t get", "didnt get"])) {
+    return out(answerFor("i-docs"), "programs");
   }
 
   // A program or role named outright ("price of MERN?", "stipend for the data science intern").

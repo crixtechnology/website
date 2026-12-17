@@ -101,6 +101,7 @@ model User {
   notifications   Notification[]
   referralEarnings ReferralEarning[]
   referralPayouts  ReferralPayout[]
+  issuedDocuments  IssuedDocument[]
 
   @@map("users")
 }
@@ -997,4 +998,122 @@ model AccountDeletion {
 
   @@index([emailHash])
   @@map("account_deletions")
+}
+
+// ---------- Offer letters & certificates (Admin → Letters & certificates) ----------
+// Every offer letter and completion certificate Crix issues is one row here,
+// together with the exact PDF that was handed out — see utils/issuedDocuments.js.
+// What makes a copy checkable, and a fake easy to spot:
+//   - refNo: printed on the document, one consecutive series per kind
+//     (CRIX/INT/2026/12/00001, CRIX/CERT/2026/12/00001), UNIQUE here.
+//   - verifyCode: a random code printed on the document and inside its QR code
+//     (…/verify/<code>). Anyone can look it up and see what Crix really issued.
+//   - pdfSha256: the fingerprint of the issued file. An uploaded PDF is checked
+//     against it: a changed copy, even by one character, no longer matches.
+//   - signature: HMAC (server secret) over the printed details and the file's
+//     fingerprint, so a row edited straight in the database is caught too.
+//   - dedupeKey: one live document per kind, person, domain and start date —
+//     issuing the same thing twice is refused (cleared when one is revoked).
+enum IssuedDocumentType {
+  offer_letter
+  certificate
+  // Letter of Recommendation: issued with the certificate (CRIX/LOR/… series).
+  lor
+}
+
+enum IssuedDocumentStatus {
+  valid
+  revoked
+}
+
+model IssuedDocument {
+  id               String               @id @default(cuid())
+  type             IssuedDocumentType
+  refNo            String               @unique @db.VarChar(40)
+  serial           Int
+  verifyCode       String               @unique @db.VarChar(16)
+  recipientName    String               @db.VarChar(120)
+  // Lower case. How the student finds their documents on /my-documents.
+  recipientEmail   String               @db.VarChar(191)
+  // The account with that email when it was issued.
+  userId           String?
+  user             User?                @relation(fields: [userId], references: [id], onDelete: SetNull)
+  college          String               @default("") @db.VarChar(150)
+  enrollmentNumber String               @default("") @db.VarChar(60)
+  domain           String               @db.VarChar(120)
+  position         String               @db.VarChar(150)
+  mode             String               @db.VarChar(40)
+  startDate        DateTime             @db.Date
+  endDate          DateTime             @db.Date
+  durationLabel    String               @db.VarChar(40)
+  issueDate        DateTime             @db.Date
+  // Offer letters: empty = unpaid; otherwise the stipend as printed.
+  stipend          String               @default("") @db.VarChar(80)
+  // Certificates: the "Key areas covered" bullets, one per line.
+  keyAreas         String               @default("") @db.VarChar(2000)
+  signatoryName    String               @db.VarChar(80)
+  signatoryTitle   String               @db.VarChar(80)
+  // The wording it was issued with: the template (utils/documentTemplates.js)
+  // with this person's details filled in, frozen — editing the template later
+  // never changes an issued document. JSON { title, body }; covered by the
+  // signature. Null only for documents issued before templates existed.
+  templateName     String               @default("") @db.VarChar(80)
+  content          String?              @db.Text
+  // A certificate issued from an offer letter points back at it.
+  offerLetterId    String?
+  offerLetter      IssuedDocument?      @relation("OfferCertificate", fields: [offerLetterId], references: [id], onDelete: SetNull)
+  certificates     IssuedDocument[]     @relation("OfferCertificate")
+  dedupeKey        String?              @unique @db.Char(64)
+  contentHash      String               @db.Char(64)
+  pdfSha256        String               @unique @db.Char(64)
+  signature        String               @db.Char(64)
+  pdf              Bytes                @db.MediumBlob
+  // The same document without the signature and stamp images (to print and
+  // sign by hand), made from the same frozen wording — utils/issuedDocuments.js
+  // ensurePlainPdf. Its fingerprint is checked on /verify like the original's,
+  // and signed separately (made later than the record for older documents).
+  pdfPlain         Bytes?               @db.MediumBlob
+  plainSha256      String?              @unique @db.Char(64)
+  plainSignature   String?              @db.Char(64)
+  status           IssuedDocumentStatus @default(valid)
+  revokedAt        DateTime?
+  revokeReason     String               @default("") @db.VarChar(255)
+  issuedById       String?
+  issuedByEmail    String               @default("") @db.VarChar(191)
+  // Emailed to the student (with signature and stamp) when issued, or resent
+  // from Admin. emailError: why the last attempt didn't go ("" when it did).
+  emailedAt        DateTime?
+  emailError       String               @default("") @db.VarChar(255)
+  verifyCount      Int                  @default(0)
+  lastVerifiedAt   DateTime?
+  createdAt        DateTime             @default(now())
+  updatedAt        DateTime             @updatedAt
+
+  @@index([recipientEmail])
+  @@index([userId])
+  @@index([type, createdAt])
+  @@map("issued_documents")
+}
+
+// The wording of offer letters and certificates, editable in Admin → Letters &
+// certificates → Templates, so each domain can have its own. A template is
+// picked by the document's domain (`domains`, comma-separated), else the kind's
+// default, else the built-in wording in utils/documentTemplates.js. Its text is
+// copied into each document when it is issued (IssuedDocument.content).
+model DocumentTemplate {
+  id        String             @id @default(cuid())
+  type      IssuedDocumentType
+  name      String             @db.VarChar(80)
+  domains   String             @default("") @db.VarChar(1000)
+  // Certificates: the heading printed at the top ("CERTIFICATE OF COMPLETION").
+  title     String             @default("") @db.VarChar(80)
+  body      String             @db.Text
+  // Certificates: the {key_areas} list when a document doesn't give its own.
+  keyAreas  String             @default("") @db.VarChar(2000)
+  isDefault Boolean            @default(false)
+  createdAt DateTime           @default(now())
+  updatedAt DateTime           @updatedAt
+
+  @@unique([type, name])
+  @@map("document_templates")
 }
