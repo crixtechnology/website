@@ -1078,7 +1078,10 @@ model IssuedDocument {
   revokeReason     String               @default("") @db.VarChar(255)
   issuedById       String?
   issuedByEmail    String               @default("") @db.VarChar(191)
+  // Emailed to the student (with signature and stamp) when issued, or resent
+  // from Admin. emailError: why the last attempt didn't go ("" when it did).
   emailedAt        DateTime?
+  emailError       String               @default("") @db.VarChar(255)
   verifyCount      Int                  @default(0)
   lastVerifiedAt   DateTime?
   createdAt        DateTime             @default(now())

@@ -8,6 +8,7 @@
 //   POST   /admin/documents/bulk               Excel/CSV: check (commit=false) or issue rows
 //   POST   /admin/documents/:id/certificate    certificate for an offer letter's intern
 //   POST   /admin/documents/:id/revoke|restore
+//   POST   /admin/documents/:id/email          (re)send it to the student, with signature and stamp
 //   GET    /admin/documents/:id/pdf            the issued file, exactly as issued
 //   POST   /admin/documents/zip                all (or the ticked / filtered) documents in one
 //                                              .zip, with and without signature and stamp
@@ -223,7 +224,8 @@ function sendIssueResult(res, r) {
 
 router.post("/admin/documents", requireAdmin, async (req, res, next) => {
   try {
-    sendIssueResult(res, await docs.issueDocument(pick(req.body || {}), { admin: req.admin }));
+    // sendEmail: false to issue without emailing it (default: emailed).
+    sendIssueResult(res, await docs.issueDocument(pick(req.body || {}), { admin: req.admin, sendEmail: (req.body || {}).sendEmail !== false }));
   } catch (e) {
     next(e);
   }
@@ -253,7 +255,20 @@ router.post("/admin/documents/:id/certificate", requireAdmin, async (req, res, n
       keyAreas: text(b.keyAreas),
       templateId: text(b.templateId),
     };
-    sendIssueResult(res, await docs.issueDocument(input, { admin: req.admin, offerLetterId: offer.id }));
+    sendIssueResult(res, await docs.issueDocument(input, { admin: req.admin, offerLetterId: offer.id, sendEmail: b.sendEmail !== false }));
+  } catch (e) {
+    next(e);
+  }
+});
+
+// (Re)send a valid document to its student, with signature and stamp.
+router.post("/admin/documents/:id/email", requireAdmin, async (req, res, next) => {
+  try {
+    const r = await docs.emailDocument(req.params.id);
+    const row = await prisma.issuedDocument.findUnique({ where: { id: req.params.id }, select: docs.ADMIN_SELECT });
+    if (!row) return res.status(404).json({ ok: false, error: "Document not found." });
+    if (!r.sent) return res.status(r.error === "A revoked document isn't emailed." ? 409 : 502).json({ ok: false, error: r.error, document: docs.adminView(row) });
+    res.json({ ok: true, document: docs.adminView(row) });
   } catch (e) {
     next(e);
   }
@@ -424,7 +439,7 @@ function parseBulkOptions(raw) {
   if (!docs.TYPES.includes(o.type)) return { error: "Choose offer letters or certificates." };
   const from = Number.isInteger(o.from) && o.from >= 0 ? o.from : 0;
   const to = Number.isInteger(o.to) && o.to > from ? o.to : MAX_SHEET_ROWS;
-  return { type: o.type, commit: o.commit === true, issueDate: text(o.issueDate), mode: text(o.mode), templateId: text(o.templateId), from, to };
+  return { type: o.type, commit: o.commit === true, issueDate: text(o.issueDate), mode: text(o.mode), templateId: text(o.templateId), sendEmail: o.sendEmail !== false, from, to };
 }
 
 router.post(
@@ -493,7 +508,7 @@ router.post(
       const results = [];
       for (const r of checked.slice(opts.from, opts.to)) {
         if (r.problems.length) { results.push({ line: r.line, ok: false, error: r.problems.join(" ") }); continue; }
-        const out = await docs.issueDocument(r.input, { admin: req.admin });
+        const out = await docs.issueDocument(r.input, { admin: req.admin, sendEmail: opts.sendEmail });
         if (out.error) results.push({ line: r.line, ok: false, error: out.error });
         else results.push({ line: r.line, ok: true, document: docs.adminView(out.document) });
       }

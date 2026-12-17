@@ -741,7 +741,43 @@ function placeholderValues(v) {
   };
 }
 
-async function issueDocument(input, { admin, offerLetterId = null } = {}) {
+// Emails a document to its student with the PDF that has the signature and
+// stamp (never the unsigned copy), and records how it went. Never throws: an
+// email problem must not undo issuing. Returns { sent, error }.
+async function emailDocument(id) {
+  const row = await prisma.issuedDocument.findUnique({ where: { id } });
+  if (!row) return { sent: false, error: "Document not found." };
+  if (row.status !== "valid") return { sent: false, error: "A revoked document isn't emailed." };
+  let result;
+  try {
+    const { sendIssuedDocumentEmail } = require("./mailer");
+    result = await sendIssuedDocumentEmail({
+      doc: {
+        type: row.type,
+        recipientName: row.recipientName,
+        recipientEmail: row.recipientEmail,
+        refNo: row.refNo,
+        verifyCode: displayCode(row.verifyCode),
+        verifyUrl: verifyUrl(row.verifyCode),
+        domain: row.domain,
+        position: row.position,
+        period: `${fmtDate(row.startDate)} to ${fmtDate(row.endDate)}`,
+        issueDate: fmtDate(row.issueDate),
+      },
+      pdfBuffer: Buffer.from(row.pdf),
+      fileName: studentFileName(row),
+    });
+  } catch (e) {
+    result = { sent: false, reason: e.message || "The email could not be sent." };
+  }
+  const error = result && result.sent ? "" : String((result && result.reason) || "The email could not be sent.").slice(0, 255);
+  await prisma.issuedDocument.update({ where: { id }, data: error ? { emailError: error } : { emailedAt: new Date(), emailError: "" } });
+  if (error) console.error(`[documents] ${row.refNo} not emailed: ${error}`);
+  return { sent: !error, error };
+}
+
+// sendEmail (default on): email it to the student once issued.
+async function issueDocument(input, { admin, offerLetterId = null, sendEmail = true } = {}) {
   const { value: v, errors } = validateInput(input);
   if (errors.length) return { error: errors.join(" "), status: 400 };
   const dup = await findDuplicate(v);
@@ -803,6 +839,10 @@ async function issueDocument(input, { admin, offerLetterId = null } = {}) {
         await ensurePlainPdf(created.id);
       } catch (e) {
         console.error("[documents] could not make the unsigned copy of", created.refNo, e.message);
+      }
+      if (sendEmail) {
+        await emailDocument(created.id);
+        return { document: await prisma.issuedDocument.findUnique({ where: { id: created.id }, select: ADMIN_SELECT }) };
       }
       return { document: created };
     } catch (e) {
@@ -889,7 +929,7 @@ const ADMIN_SELECT = {
   durationLabel: true, issueDate: true, stipend: true, keyAreas: true, signatoryName: true, signatoryTitle: true,
   offerLetterId: true, templateName: true, content: true, contentHash: true, pdfSha256: true, signature: true,
   plainSha256: true, plainSignature: true, status: true, revokedAt: true, revokeReason: true,
-  issuedByEmail: true, emailedAt: true, verifyCount: true, lastVerifiedAt: true, createdAt: true,
+  issuedByEmail: true, emailedAt: true, emailError: true, verifyCount: true, lastVerifiedAt: true, createdAt: true,
 };
 
 function adminView(row) {
@@ -925,6 +965,7 @@ function adminView(row) {
     revokeReason: row.revokeReason,
     issuedByEmail: row.issuedByEmail,
     emailedAt: row.emailedAt,
+    emailError: row.emailError || "",
     verifyCount: row.verifyCount,
     lastVerifiedAt: row.lastVerifiedAt,
     createdAt: row.createdAt,
@@ -974,5 +1015,5 @@ module.exports = {
   generateVerifyCode, normalizeCode, displayCode, formatRefNo, dedupeKey,
   canonicalContent, sha256, signRecord, recordIntact,
   buildPdf, validateInput, findDuplicate, issueDocument, catchUpCounter,
-  adminView, verifyView, fileName, studentFileName, ensurePlainPdf, plainIntact,
+  adminView, verifyView, fileName, studentFileName, ensurePlainPdf, plainIntact, emailDocument,
 };

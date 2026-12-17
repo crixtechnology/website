@@ -500,6 +500,57 @@ async function sendReceiptEmail({ receipt, pdfBuffer }) {
   });
 }
 
+// ---------- an offer letter or certificate, issued ----------
+// Sent when Admin → Letters & certificates issues one (or resends it), with the
+// PDF that carries the signature and stamp attached — never the unsigned copy.
+// doc: { type, recipientName, recipientEmail, refNo, verifyCode (display form),
+// verifyUrl, domain, position, period, issueDate } — dates already written out.
+async function sendIssuedDocumentEmail({ doc, pdfBuffer, fileName }) {
+  if (!doc.recipientEmail) return { sent: false, reason: "No email address on this document" };
+  const offer = doc.type === "offer_letter";
+  const kind = offer ? "offer letter" : "certificate";
+  const name = doc.recipientName || "there";
+  const html = layout({
+    preheader: offer
+      ? `Your offer letter for the ${doc.domain} internship is attached.`
+      : `Your certificate for the ${doc.domain} internship is attached.`,
+    title: offer ? "Your offer letter" : "Your certificate",
+    content:
+      paragraph(offer
+        ? `Hi ${escapeHtml(name)}, congratulations! Your offer letter for the <strong>${escapeHtml(doc.domain)}</strong> internship at Crix Technology is attached to this email.`
+        : `Hi ${escapeHtml(name)}, congratulations on completing your <strong>${escapeHtml(doc.domain)}</strong> internship at Crix Technology! Your certificate is attached to this email.`) +
+      detailsBox([
+        [offer ? "Offer letter" : "Certificate", escapeHtml(doc.position)],
+        ["Period", escapeHtml(doc.period)],
+        ["Reference no.", escapeHtml(doc.refNo)],
+        ["Verification code", escapeHtml(doc.verifyCode)],
+        ["Issued on", escapeHtml(doc.issueDate)],
+      ]) +
+      paragraph(`Anyone — a college or an employer — can check that it is genuine by scanning the QR code on it, or on our Verify page with the verification code.`) +
+      button(`Verify this ${kind}`, doc.verifyUrl) +
+      noteBox("Keep the attached PDF exactly as it is. It is locked against editing, and a changed copy no longer matches our record.") +
+      (offer ? paragraph("To accept, reply to this email with a signed copy of the letter within 7 days, as the letter explains.") : "") +
+      paragraph("If any detail is wrong, reply to this email and we'll issue a corrected one.", `font-size:13px;color:${BRAND.muted}`),
+  });
+  const text =
+    `Hi ${name},\n\n` +
+    (offer
+      ? `Congratulations! Your offer letter for the ${doc.domain} internship at Crix Technology is attached.\n\n`
+      : `Congratulations on completing your ${doc.domain} internship at Crix Technology! Your certificate is attached.\n\n`) +
+    `${offer ? "Offer letter" : "Certificate"}: ${doc.position}\nPeriod: ${doc.period}\nReference no.: ${doc.refNo}\nVerification code: ${doc.verifyCode}\nIssued on: ${doc.issueDate}\n\n` +
+    `Anyone can check it is genuine by scanning its QR code, or at ${doc.verifyUrl}\n` +
+    `Keep the attached PDF exactly as it is: it is locked against editing, and a changed copy no longer matches our record.\n` +
+    (offer ? "To accept, reply with a signed copy of the letter within 7 days, as the letter explains.\n" : "") +
+    `If any detail is wrong, reply to this email and we'll issue a corrected one.` + TEXT_SIGNOFF;
+  return deliver({
+    to: doc.recipientEmail,
+    subject: offer ? `Your offer letter from Crix Technology — ${doc.refNo}` : `Your internship certificate from Crix Technology — ${doc.refNo}`,
+    text,
+    html,
+    attachments: [{ filename: fileName, content: pdfBuffer, contentType: "application/pdf" }],
+  });
+}
+
 // ---------- welcome: a new account ----------
 // Sent once when an account is created (the login form or Google). Points to
 // the one step every purchase needs — a full name and phone in Profile — and,
@@ -868,6 +919,7 @@ Amount: ${fmtRupees(amount)}
 }
 
 module.exports = {
+  sendIssuedDocumentEmail,
   sendReferralPayoutRequestedEmail,
   sendReferralPayoutPaidEmail,
   sendAccountDeletedEmail,

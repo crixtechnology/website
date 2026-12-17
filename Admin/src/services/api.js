@@ -693,6 +693,8 @@ export const adminGetDocuments = (filters) => adminCall(`/admin/documents${qs(fi
 export const adminIssueDocument = (payload) => adminCall("/admin/documents", jsonBody("POST", payload), "Could not issue the document");
 // The certificate for an offer letter's intern. payload: { keyAreas, issueDate, endDate }
 export const adminIssueCertificateFor = (offerId, payload) => adminCall(`/admin/documents/${offerId}/certificate`, jsonBody("POST", payload), "Could not issue the certificate");
+// (Re)send a document to its student by email, with signature and stamp.
+export const adminEmailDocument = (id) => adminCall(`/admin/documents/${id}/email`, jsonBody("POST", {}), "Could not send the email");
 export const adminRevokeDocument = (id, reason) => adminCall(`/admin/documents/${id}/revoke`, jsonBody("POST", { reason }), "Could not revoke it");
 export const adminRestoreDocument = (id) => adminCall(`/admin/documents/${id}/restore`, jsonBody("POST", {}), "Could not restore it");
 // `options`: { type, commit, issueDate, mode, from, to }. commit false only checks the file.

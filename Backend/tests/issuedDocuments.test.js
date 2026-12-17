@@ -5,6 +5,13 @@ const { signToken } = require("../src/utils/jwt");
 // Offer letters & certificates (routes/issuedDocuments.js, utils/issuedDocuments.js):
 // issued from Admin with a reference no., a verification code + QR and the exact
 // PDF; checked by anyone; duplicates refused; a changed file or record caught.
+// The document email is checked here without sending anything.
+jest.mock("../src/utils/mailer", () => ({
+  ...jest.requireActual("../src/utils/mailer"),
+  sendIssuedDocumentEmail: jest.fn(async () => ({ sent: true, id: "test" })),
+}));
+const mailer = require("../src/utils/mailer");
+
 let app, prisma, docs, adminToken, studentToken;
 // Every document issued here is drawn as two locked PDFs (with and without
 // signature and stamp): slow work for a loaded test machine.
@@ -372,5 +379,68 @@ describe("templates: each domain's own wording", () => {
     expect(res.body.templates.map((t) => t.name)).toEqual(expect.arrayContaining(["General", "Web cert"]));
     expect(res.body.builtIn).toHaveLength(2);
     expect(Object.keys(res.body.placeholders)).toContain("a_duration");
+  });
+});
+
+describe("emailed to the student when issued", () => {
+  const send = mailer.sendIssuedDocumentEmail;
+  beforeEach(() => { send.mockClear(); send.mockImplementation(async () => ({ sent: true, id: "test" })); });
+
+  it("emails the PDF with signature and stamp — not the unsigned copy — and records it", async () => {
+    const doc = (await issue(offer({ recipientEmail: "Mail1@Example.com", recipientName: "Meera Iyer", domain: "Cloud" }))).body.document;
+    expect(send).toHaveBeenCalledTimes(1);
+    const { doc: d, pdfBuffer, fileName } = send.mock.calls[0][0];
+    const row = await prisma.issuedDocument.findUnique({ where: { id: doc._id } });
+    expect(d.recipientEmail).toBe("mail1@example.com");
+    expect(d.refNo).toBe(row.refNo);
+    expect(d.verifyUrl).toMatch(/\/verify\/[2-9A-HJKMNP-Z]{10}$/);
+    expect(docs.sha256(pdfBuffer)).toBe(row.pdfSha256);
+    expect(docs.sha256(pdfBuffer)).not.toBe(row.plainSha256);
+    expect(fileName).toMatch(/^Meera Iyer - Offer Letter - CRIX-INT-/);
+    expect(doc.emailedAt).toBeTruthy();
+    expect(doc.emailError).toBe("");
+  });
+
+  it("can be issued without emailing", async () => {
+    const doc = (await issue({ ...offer({ recipientEmail: "mail2@example.com", recipientName: "No Mail", domain: "Cloud" }), sendEmail: false })).body.document;
+    expect(send).not.toHaveBeenCalled();
+    expect(doc.emailedAt).toBeNull();
+  });
+
+  it("a failed email doesn't undo issuing: it is recorded, and can be resent", async () => {
+    send.mockImplementationOnce(async () => ({ sent: false, reason: "Email not configured" }));
+    const res = await issue(offer({ recipientEmail: "mail3@example.com", recipientName: "Retry Me", domain: "Cloud" }));
+    expect(res.status).toBe(201);
+    expect(res.body.document.emailedAt).toBeNull();
+    expect(res.body.document.emailError).toBe("Email not configured");
+    const again = await asAdmin(request(app).post(`/api/admin/documents/${res.body.document._id}/email`));
+    expect(again.status).toBe(200);
+    expect(again.body.document.emailedAt).toBeTruthy();
+    expect(again.body.document.emailError).toBe("");
+    // A thrown error is caught the same way.
+    send.mockImplementationOnce(async () => { throw new Error("Brevo said no"); });
+    const thrown = await asAdmin(request(app).post(`/api/admin/documents/${res.body.document._id}/email`));
+    expect(thrown.status).toBe(502);
+    expect(thrown.body.document.emailError).toBe("Brevo said no");
+  });
+
+  it("doesn't email a revoked document", async () => {
+    const doc = (await issue(offer({ recipientEmail: "mail4@example.com", recipientName: "Gone Away", domain: "Cloud" }))).body.document;
+    await asAdmin(request(app).post(`/api/admin/documents/${doc._id}/revoke`)).send({ reason: "test" });
+    send.mockClear();
+    const res = await asAdmin(request(app).post(`/api/admin/documents/${doc._id}/email`));
+    expect(res.status).toBe(409);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("emails each one issued from a sheet, unless turned off", async () => {
+    const up = (options) => asAdmin(request(app).post(`/api/admin/documents/bulk?options=${encodeURIComponent(JSON.stringify(options))}`))
+      .set("Content-Type", "application/octet-stream")
+      .send(Buffer.from(["Name,Email,Domain,Start Date,End Date", "Sheet One,s1@example.com,Cloud,01/02/2027,30/04/2027", "Sheet Two,s2@example.com,Cloud,01/02/2027,30/04/2027"].join("\r\n")));
+    await up({ type: "offer_letter", commit: true });
+    expect(send).toHaveBeenCalledTimes(2);
+    send.mockClear();
+    await up({ type: "certificate", commit: true, sendEmail: false });
+    expect(send).not.toHaveBeenCalled();
   });
 });

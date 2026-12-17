@@ -7,7 +7,7 @@ import {
   adminGetDocuments, adminIssueDocument, adminIssueCertificateFor, adminRevokeDocument, adminRestoreDocument,
   adminBulkDocuments, adminGetDocumentSettings, adminSaveSignatory, adminSetDocumentImage, adminRemoveDocumentImage,
   adminResetDocumentImage, adminGetDocumentPdf, adminGetDocumentsZip,
-  adminGetDocTemplates, adminSaveDocTemplate, adminDeleteDocTemplate, adminPreviewDocTemplate,
+  adminGetDocTemplates, adminEmailDocument, adminSaveDocTemplate, adminDeleteDocTemplate, adminPreviewDocTemplate,
 } from "../../services/api.js";
 
 // Admin → Letters & certificates. Every offer letter and completion certificate
@@ -21,7 +21,8 @@ const BLANK = {
   type: "offer_letter", templateId: "", recipientName: "", recipientEmail: "", college: "", enrollmentNumber: "", domain: "", position: "",
   mode: "Online (Remote)", startDate: "", endDate: "", durationLabel: "", issueDate: "", stipend: "", keyAreas: "",
 };
-const BATCH_ROWS = 20;
+// Rows issued per request — each one is drawn twice and emailed, so keep it short.
+const BATCH_ROWS = 10;
 const TEMPLATE = [
   "Name,Email,College,Enrollment No.,Domain,Start Date,End Date,Duration,Position,Stipend,Key Areas",
   "Riya Sharma,riya.sharma@example.com,ABC Institute of Technology,220090107001,Web Development,15/12/2026,14/03/2027,,,,",
@@ -32,6 +33,9 @@ const todayIso = () => {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 };
+// "and emailed it to x" / "— the email didn't go: reason" after issuing.
+const emailNote = (d) => (d.emailedAt ? ` and emailed it to ${d.recipientEmail}` : d.emailError ? ` — but the email didn't go (${d.emailError}); use "Resend email" on it` : "");
+const fmtTime = (iso) => (iso ? new Date(iso).toLocaleString("en-GB", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : "");
 const fmt = (iso) => {
   if (!iso) return "";
   const [y, m, d] = iso.split("-").map(Number);
@@ -173,7 +177,7 @@ export default function AdminDocuments() {
         {error && <p className="form-error" role="alert">{error}</p>}
 
         {panel === "issue" && (
-          <IssueForm modes={modes} templates={tpl && tpl.templates} onIssued={(doc) => { flash(`Issued ${doc.refNo} to ${doc.recipientName}.`); reload(); download(doc); }} onError={failed} />
+          <IssueForm modes={modes} templates={tpl && tpl.templates} onIssued={(doc) => { flash(`Issued ${doc.refNo} to ${doc.recipientName}${emailNote(doc)}.`); reload(); download(doc); }} onError={failed} />
         )}
         {panel === "bulk" && (
           <BulkIssue modes={modes} templates={tpl && tpl.templates} onDone={(ids, count) => { flash(`Issued ${count} document${count === 1 ? "" : "s"}.`); reload(); }} onError={failed} onZip={downloadSelected} />
@@ -202,7 +206,8 @@ export default function AdminDocuments() {
           </div>
           <div className="admin-actions" style={{ marginBottom: 12, alignItems: "center" }}>
             <button className="btn btn-solid" disabled={!!zipping || !allCount} onClick={() => downloadZip(filters, "all")}
-              title="Each document twice: with signature and stamp, and without — in two folders, named by student">
+              title="Each document twice: with signature and stamp, and without — in two folders, named by student"
+              aria-label={`Download ${filtered ? "these" : "all"} ${allCount} documents as a zip, with and without signature and stamp`}>
               {zipping === "all" ? "Preparing the zip…" : `Download ${filtered ? "these" : "all"} ${allCount}${list.limited ? "+" : ""} (.zip)`}
             </button>
             {selected.size > 0 && (
@@ -234,7 +239,7 @@ export default function AdminDocuments() {
                   <DocumentRow key={d._id} doc={d} checked={selected.has(d._id)} templates={tpl && tpl.templates}
                     hasCertificate={d.type === "offer_letter" && list.documents.some((x) => x.offerLetterId === d._id && x.status === "valid")}
                     onCheck={(on) => setSelected((s) => { const n = new Set(s); if (on) n.add(d._id); else n.delete(d._id); return n; })}
-                    onDownload={(options) => download(d, options)} onChanged={(msg) => { flash(msg); reload(); }} onError={failed} />
+                    onDownload={(options) => download(d, options)} onReload={reload} onChanged={(msg) => { flash(msg); reload(); }} onError={failed} />
                 ))}
               </div>
             </>
@@ -245,11 +250,11 @@ export default function AdminDocuments() {
   );
 }
 
-function DocumentRow({ doc, checked, hasCertificate, templates, onCheck, onDownload, onChanged, onError }) {
+function DocumentRow({ doc, checked, hasCertificate, templates, onCheck, onDownload, onReload, onChanged, onError }) {
   const [open, setOpen] = useState(""); // "" | "certificate" | "revoke"
   const [busy, setBusy] = useState(false);
   // Issue date: the internship's end date once it has passed, otherwise today.
-  const [cert, setCert] = useState({ templateId: "", keyAreas: "", issueDate: doc.endDate < todayIso() ? doc.endDate : todayIso(), endDate: doc.endDate });
+  const [cert, setCert] = useState({ templateId: "", sendEmail: true, keyAreas: "", issueDate: doc.endDate < todayIso() ? doc.endDate : todayIso(), endDate: doc.endDate });
   const [reason, setReason] = useState("");
   const [copied, setCopied] = useState(false);
 
@@ -259,7 +264,16 @@ function DocumentRow({ doc, checked, hasCertificate, templates, onCheck, onDownl
     setBusy(false);
     if (!res.ok) { onError(res); return; }
     setOpen("");
-    onChanged(`Issued certificate ${res.document.refNo} to ${res.document.recipientName}.`);
+    onChanged(`Issued certificate ${res.document.refNo} to ${res.document.recipientName}${emailNote(res.document)}.`);
+  };
+  const sendEmail = async () => {
+    if (doc.emailedAt && !window.confirm(`Email ${doc.refNo} to ${doc.recipientEmail} again?`)) return;
+    setBusy("email");
+    const res = await adminEmailDocument(doc._id);
+    setBusy(false);
+    // Keeps the error showing, and refreshes the row's "not emailed: …".
+    if (!res.ok) { onError(res); onReload(); return; }
+    onChanged(`Emailed ${doc.refNo} to ${doc.recipientEmail}.`);
   };
   const revoke = async () => {
     setBusy(true);
@@ -294,13 +308,23 @@ function DocumentRow({ doc, checked, hasCertificate, templates, onCheck, onDownl
         </span>
         <span className="admin-row-meta">
           Issued {fmt(doc.issueDate)}{doc.issuedByEmail ? ` by ${doc.issuedByEmail}` : ""}{doc.templateName ? ` · template: ${doc.templateName}` : ""} · checked {doc.verifyCount} time{doc.verifyCount === 1 ? "" : "s"}
+          {" · "}
+          {doc.emailedAt
+            ? `emailed ${fmtTime(doc.emailedAt)}`
+            : doc.emailError ? <span style={{ color: "var(--danger)" }}>not emailed: {doc.emailError}</span> : "not emailed"}
           {doc.status === "revoked" && doc.revokeReason ? ` · revoked: ${doc.revokeReason}` : ""}
         </span>
       </div>
       <div className="admin-row-actions" style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-        <button className="btn btn-ghost" onClick={() => onDownload()} title="With signature and stamp">PDF</button>
-        <button className="btn btn-ghost" onClick={() => onDownload({ unsigned: true })} title="To print and sign by hand">PDF without sign &amp; stamp</button>
+        <button className="btn btn-ghost" onClick={() => onDownload()} title="With signature and stamp" aria-label={`PDF of ${doc.refNo}, with signature and stamp`}>PDF</button>
+        <button className="btn btn-ghost" onClick={() => onDownload({ unsigned: true })} title="To print and sign by hand" aria-label={`PDF of ${doc.refNo} without signature and stamp`}>PDF without sign &amp; stamp</button>
         <button className="btn btn-ghost" onClick={copyLink}>{copied ? "Copied" : "Copy verify link"}</button>
+        {doc.status === "valid" && (
+          <button className="btn btn-ghost" disabled={busy} onClick={sendEmail} title={`Sends it to ${doc.recipientEmail}, with signature and stamp`}
+            aria-label={`${doc.emailedAt ? "Resend email" : "Email"} ${doc.refNo} to ${doc.recipientEmail}`}>
+            {busy === "email" ? "Sending…" : doc.emailedAt ? "Resend email" : "Email to student"}
+          </button>
+        )}
         {doc.type === "offer_letter" && doc.status === "valid" && !hasCertificate && (
           <button className="btn btn-ghost" onClick={() => setOpen(open === "certificate" ? "" : "certificate")}>Issue certificate</button>
         )}
@@ -320,6 +344,10 @@ function DocumentRow({ doc, checked, hasCertificate, templates, onCheck, onDownl
             <textarea rows={4} value={cert.keyAreas} onChange={(e) => setCert((c) => ({ ...c, keyAreas: e.target.value }))} />
           </Field>
           <div className="admin-actions">
+            <label className="check-row" style={{ margin: "0 0 12px" }}>
+              <input type="checkbox" checked={cert.sendEmail} onChange={(e) => setCert((c) => ({ ...c, sendEmail: e.target.checked }))} />
+              <span>Email it to {doc.recipientEmail} (with signature and stamp)</span>
+            </label>
             <button className="btn btn-solid" disabled={busy} onClick={issueCert}>{busy ? "Issuing…" : `Issue certificate to ${doc.recipientName}`}</button>
             <button className="btn btn-ghost" onClick={() => setOpen("")}>Cancel</button>
           </div>
@@ -341,7 +369,7 @@ function DocumentRow({ doc, checked, hasCertificate, templates, onCheck, onDownl
 }
 
 function IssueForm({ modes, templates, onIssued, onError }) {
-  const [form, setForm] = useState({ ...BLANK, issueDate: todayIso() });
+  const [form, setForm] = useState({ ...BLANK, issueDate: todayIso(), sendEmail: true });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const set = (k) => (e) => { setErr(""); setForm((f) => ({ ...f, [k]: e.target.value })); };
@@ -355,7 +383,7 @@ function IssueForm({ modes, templates, onIssued, onError }) {
     setBusy(false);
     if (!res.ok) { setErr(res.error || "Could not issue it."); if (!getAdminToken()) onError(res); return; }
     onIssued(res.document);
-    setForm((f) => ({ ...BLANK, type: f.type, templateId: f.templateId, mode: f.mode, issueDate: f.issueDate, domain: f.domain, startDate: f.startDate, endDate: f.endDate }));
+    setForm((f) => ({ ...BLANK, type: f.type, templateId: f.templateId, sendEmail: f.sendEmail, mode: f.mode, issueDate: f.issueDate, domain: f.domain, startDate: f.startDate, endDate: f.endDate }));
   };
 
   const isOffer = form.type === "offer_letter";
@@ -390,6 +418,10 @@ function IssueForm({ modes, templates, onIssued, onError }) {
           <textarea rows={4} maxLength={2000} value={form.keyAreas} onChange={set("keyAreas")} />
         </Field>
       )}
+      <label className="check-row" style={{ margin: "0 0 12px" }}>
+        <input type="checkbox" checked={form.sendEmail} onChange={(e) => setForm((f) => ({ ...f, sendEmail: e.target.checked }))} />
+        <span>Email it to the student (the PDF with signature and stamp)</span>
+      </label>
       {err && <p className="form-error">{err}</p>}
       <div className="admin-actions">
         <button className="btn btn-solid" disabled={busy}>{busy ? "Issuing…" : `Issue ${isOffer ? "offer letter" : "certificate"} & download PDF`}</button>
@@ -401,7 +433,7 @@ function IssueForm({ modes, templates, onIssued, onError }) {
 function BulkIssue({ modes, templates, onDone, onError, onZip }) {
   const fileRef = useRef(null);
   const [file, setFile] = useState(null);
-  const [opts, setOpts] = useState({ type: "offer_letter", templateId: "", issueDate: todayIso(), mode: "Online (Remote)" });
+  const [opts, setOpts] = useState({ type: "offer_letter", templateId: "", issueDate: todayIso(), mode: "Online (Remote)", sendEmail: true });
   const [check, setCheck] = useState(null);
   const [result, setResult] = useState(null);
   const [busy, setBusy] = useState("");
@@ -482,6 +514,10 @@ function BulkIssue({ modes, templates, onDone, onError, onZip }) {
           <select value={opts.mode} onChange={setOpt("mode")}>{modes.map((m) => <option key={m}>{m}</option>)}</select>
         </Field>
       </div>
+      <label className="check-row" style={{ margin: "0 0 12px" }}>
+        <input type="checkbox" checked={opts.sendEmail} onChange={(e) => setOpts((o) => ({ ...o, sendEmail: e.target.checked }))} />
+        <span>Email each one to its student as it is issued (the PDF with signature and stamp)</span>
+      </label>
       <div className="admin-actions">
         <label className="btn btn-solid" style={{ cursor: busy ? "wait" : "pointer" }}>
           {busy === "check" ? "Checking…" : file ? "Choose a different file" : "Choose a file (.xlsx or .csv)"}
@@ -520,7 +556,16 @@ function BulkIssue({ modes, templates, onDone, onError, onZip }) {
 
       {result && (
         <div style={{ marginTop: 18 }}>
-          <p className="form-note"><b>{issuedIds.length}</b> issued{result.length - issuedIds.length ? `, ${result.length - issuedIds.length} skipped` : ""}.</p>
+          <p className="form-note">
+            <b>{issuedIds.length}</b> issued{result.length - issuedIds.length ? `, ${result.length - issuedIds.length} skipped` : ""}.
+            {opts.sendEmail && issuedIds.length > 0 && ` ${result.filter((r) => r.ok && r.document.emailedAt).length} emailed to the students.`}
+          </p>
+          {result.some((r) => r.ok && !r.document.emailedAt && r.document.emailError) && (
+            <p className="form-error">
+              Not emailed: {result.filter((r) => r.ok && r.document.emailError).map((r) => `${r.document.recipientName} (${r.document.emailError})`).join(", ")}.
+              Use “Resend email” on them in the list below.
+            </p>
+          )}
           <ul className="dash-list">
             {result.filter((r) => !r.ok).map((r) => <li key={r.line}>Row {r.line}: {r.error}</li>)}
           </ul>
