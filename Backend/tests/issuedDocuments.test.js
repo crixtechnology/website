@@ -6,6 +6,9 @@ const { signToken } = require("../src/utils/jwt");
 // issued from Admin with a reference no., a verification code + QR and the exact
 // PDF; checked by anyone; duplicates refused; a changed file or record caught.
 let app, prisma, docs, adminToken, studentToken;
+// Every document issued here is drawn as two locked PDFs (with and without
+// signature and stamp): slow work for a loaded test machine.
+jest.setTimeout(90000);
 
 const asAdmin = (req) => req.set("Authorization", `Bearer ${adminToken}`);
 const issue = (body) => asAdmin(request(app).post("/api/admin/documents")).send(body);
@@ -207,18 +210,76 @@ describe("signature and stamp", () => {
   });
 });
 
-describe("zip", () => {
-  it("downloads several issued PDFs at once", async () => {
-    const list = (await asAdmin(request(app).get("/api/admin/documents"))).body;
-    expect(list.summary.offer_letter).toBeGreaterThan(0);
-    const ids = list.documents.slice(0, 3).map((d) => d._id);
-    const res = await asAdmin(request(app).post("/api/admin/documents/zip")).send({ ids }).buffer(true).parse((r, cb) => {
-      const chunks = []; r.on("data", (c) => chunks.push(c)); r.on("end", () => cb(null, Buffer.concat(chunks)));
-    });
+const binary = (req) => req.buffer(true).parse((r, cb) => { const c = []; r.on("data", (x) => c.push(x)); r.on("end", () => cb(null, Buffer.concat(c))); });
+
+describe("downloads: with and without signature and stamp", () => {
+  it("makes and keeps the copy without signature and stamp, which /verify also recognises", async () => {
+    const doc = (await issue(offer({ recipientEmail: "u1@example.com", recipientName: "Uma Rao", domain: "Cloud" }))).body.document;
+    const row = await prisma.issuedDocument.findUnique({ where: { id: doc._id } });
+    expect(row.pdfPlain).toBeTruthy(); // made when it was issued
+    expect(row.plainSha256).not.toBe(row.pdfSha256);
+    const unsigned = await binary(asAdmin(request(app).get(`/api/admin/documents/${doc._id}/pdf?variant=unsigned`)));
+    expect(unsigned.status).toBe(200);
+    expect(unsigned.headers["content-disposition"]).toMatch(/Uma Rao - Offer Letter - CRIX-INT-.*\(without signature and stamp\)\.pdf/);
+    expect(docs.sha256(unsigned.body)).toBe(row.plainSha256);
+    // The same file every time.
+    const again = await binary(asAdmin(request(app).get(`/api/admin/documents/${doc._id}/pdf?variant=unsigned`)));
+    expect(docs.sha256(again.body)).toBe(row.plainSha256);
+    const check = await request(app).post("/api/documents/verify-file").set("Content-Type", "application/pdf").send(unsigned.body);
+    expect(check.body.match).toBe(true);
+    expect(check.body.document.variant).toBe("unsigned");
+    expect(check.body.document.result).toBe("genuine");
+    // A forged fingerprint in the database doesn't pass.
+    await prisma.issuedDocument.update({ where: { id: doc._id }, data: { plainSignature: "0".repeat(64) } });
+    const forged = await request(app).post("/api/documents/verify-file").set("Content-Type", "application/pdf").send(unsigned.body);
+    expect(forged.body.document.result).toBe("tampered");
+  });
+
+  it("makes the unsigned copy on first download for a document that has none", async () => {
+    const doc = (await issue(offer({ recipientEmail: "u2@example.com", recipientName: "Ved Joshi", domain: "Cloud" }))).body.document;
+    await prisma.issuedDocument.update({ where: { id: doc._id }, data: { pdfPlain: null, plainSha256: null, plainSignature: null } });
+    const res = await binary(asAdmin(request(app).get(`/api/admin/documents/${doc._id}/pdf?variant=unsigned`)));
     expect(res.status).toBe(200);
+    expect(res.body.slice(0, 5).toString()).toBe("%PDF-");
+    const row = await prisma.issuedDocument.findUnique({ where: { id: doc._id } });
+    expect(docs.sha256(res.body)).toBe(row.plainSha256);
+  });
+
+  it("downloads every valid document in one zip, both versions, named by the student", async () => {
+    const res = await binary(asAdmin(request(app).post("/api/admin/documents/zip")).send({}));
+    expect(res.status).toBe(200);
+    expect(res.headers["content-type"]).toMatch(/zip/);
     const JSZip = require("jszip");
     const zip = await JSZip.loadAsync(res.body);
-    expect(Object.keys(zip.files).filter((n) => n.endsWith(".pdf"))).toHaveLength(3);
+    const names = Object.keys(zip.files).filter((n) => n.endsWith(".pdf"));
+    const valid = await prisma.issuedDocument.count({ where: { status: "valid" } });
+    expect(names).toHaveLength(valid * 2);
+    expect(names.filter((n) => n.startsWith("With signature and stamp/"))).toHaveLength(valid);
+    expect(names.filter((n) => n.startsWith("Without signature and stamp/"))).toHaveLength(valid);
+    expect(names).toContainEqual(expect.stringMatching(/^With signature and stamp\/Offer Letters\/Uma Rao - Offer Letter - CRIX-INT-/));
+    // Alphabetical by student name.
+    const students = names.filter((n) => n.startsWith("With signature")).map((n) => n.split("/").pop());
+    expect(students).toEqual([...students].sort((x, y) => x.localeCompare(y, "en", { sensitivity: "base" })));
+    expect(names.some((n) => /^Without signature and stamp\/Certificates\/.* - Certificate - CRIX-CERT-/.test(n))).toBe(true);
+    // Revoked ones are left out; each file is the stored one.
+    const revoked = await prisma.issuedDocument.findFirst({ where: { status: "revoked" } });
+    expect(names.some((n) => n.includes(revoked.refNo.replace(/\//g, "-")))).toBe(false);
+    const uma = await prisma.issuedDocument.findFirst({ where: { recipientName: "Uma Rao" } });
+    const umaName = names.find((n) => n.startsWith("With signature") && n.includes("Uma Rao"));
+    expect(docs.sha256(await zip.file(umaName).async("nodebuffer"))).toBe(uma.pdfSha256);
+  });
+
+  it("follows the list's filters, or the ticked documents", async () => {
+    const JSZip = require("jszip");
+    const certs = await binary(asAdmin(request(app).post("/api/admin/documents/zip")).send({ type: "certificate" }));
+    const certNames = Object.keys((await JSZip.loadAsync(certs.body)).files).filter((n) => n.endsWith(".pdf"));
+    expect(certNames.every((n) => n.includes("/Certificates/"))).toBe(true);
+    const one = await prisma.issuedDocument.findFirst({ where: { recipientName: "Uma Rao" } });
+    const picked = await binary(asAdmin(request(app).post("/api/admin/documents/zip")).send({ ids: [one.id] }));
+    expect(Object.keys((await JSZip.loadAsync(picked.body)).files).filter((n) => n.endsWith(".pdf"))).toHaveLength(2);
+    const none = await asAdmin(request(app).post("/api/admin/documents/zip")).send({ q: "nobody-matches-this" });
+    expect(none.status).toBe(400);
+    expect((await request(app).post("/api/admin/documents/zip").send({})).status).toBe(401);
   });
 });
 

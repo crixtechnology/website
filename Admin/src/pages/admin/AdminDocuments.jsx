@@ -119,17 +119,26 @@ export default function AdminDocuments() {
   const flash = (msg) => { setNotice(msg); setError(""); };
   const reload = () => load(filters);
 
-  const download = async (doc) => {
-    const res = await adminGetDocumentPdf(doc._id);
+  const download = async (doc, options) => {
+    const res = await adminGetDocumentPdf(doc._id, options);
     if (!res.ok) { failed(res); return; }
     saveBlob(res.blob, res.filename || `${doc.refNo.replace(/\//g, "-")}.pdf`);
   };
-  const downloadSelected = async (ids) => {
-    if (!ids.length) return;
-    const res = await adminGetDocumentsZip(ids);
+  // Every document (as filtered) or the ticked ones, in one .zip: each in both
+  // versions — with and without signature and stamp — named by student.
+  const [zipping, setZipping] = useState("");
+  const downloadZip = async (which, key) => {
+    if (zipping) return;
+    setZipping(key);
+    setError("");
+    const res = await adminGetDocumentsZip(which);
+    setZipping("");
     if (!res.ok) { failed(res); return; }
     saveBlob(res.blob, res.filename);
   };
+  const downloadSelected = (ids) => (ids.length ? downloadZip(ids, "selected") : undefined);
+  const filtered = !!(filters.q || filters.type || filters.status);
+  const allCount = filters.status === "revoked" ? list.documents.length : list.documents.filter((d) => d.status === "valid").length;
 
   const { summary } = list;
   return (
@@ -191,12 +200,24 @@ export default function AdminDocuments() {
               <option value="revoked">Revoked</option>
             </select>
           </div>
-          {selected.size > 0 && (
-            <div className="admin-actions" style={{ marginBottom: 12 }}>
-              <button className="btn btn-solid" onClick={() => downloadSelected([...selected])}>Download {selected.size} PDF{selected.size === 1 ? "" : "s"} (.zip)</button>
-              <button className="btn btn-ghost" onClick={() => setSelected(new Set())}>Clear selection</button>
-            </div>
-          )}
+          <div className="admin-actions" style={{ marginBottom: 12, alignItems: "center" }}>
+            <button className="btn btn-solid" disabled={!!zipping || !allCount} onClick={() => downloadZip(filters, "all")}
+              title="Each document twice: with signature and stamp, and without — in two folders, named by student">
+              {zipping === "all" ? "Preparing the zip…" : `Download ${filtered ? "these" : "all"} ${allCount}${list.limited ? "+" : ""} (.zip)`}
+            </button>
+            {selected.size > 0 && (
+              <>
+                <button className="btn btn-ghost" disabled={!!zipping} onClick={() => downloadSelected([...selected])}>
+                  {zipping === "selected" ? "Preparing the zip…" : `Download ${selected.size} selected (.zip)`}
+                </button>
+                <button className="btn btn-ghost" onClick={() => setSelected(new Set())}>Clear selection</button>
+              </>
+            )}
+          </div>
+          <p className="form-note" style={{ margin: "-4px 0 14px" }}>
+            The zip has two folders — <b>With signature and stamp</b> and <b>Without signature and stamp</b> — each with Offer Letters and Certificates,
+            files named by student. Revoked documents are left out unless you filter for them.
+          </p>
           {loading ? (
             <p style={{ color: "var(--muted)" }}>Loading...</p>
           ) : list.documents.length === 0 ? (
@@ -213,7 +234,7 @@ export default function AdminDocuments() {
                   <DocumentRow key={d._id} doc={d} checked={selected.has(d._id)} templates={tpl && tpl.templates}
                     hasCertificate={d.type === "offer_letter" && list.documents.some((x) => x.offerLetterId === d._id && x.status === "valid")}
                     onCheck={(on) => setSelected((s) => { const n = new Set(s); if (on) n.add(d._id); else n.delete(d._id); return n; })}
-                    onDownload={() => download(d)} onChanged={(msg) => { flash(msg); reload(); }} onError={failed} />
+                    onDownload={(options) => download(d, options)} onChanged={(msg) => { flash(msg); reload(); }} onError={failed} />
                 ))}
               </div>
             </>
@@ -277,7 +298,8 @@ function DocumentRow({ doc, checked, hasCertificate, templates, onCheck, onDownl
         </span>
       </div>
       <div className="admin-row-actions" style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-        <button className="btn btn-ghost" onClick={onDownload}>PDF</button>
+        <button className="btn btn-ghost" onClick={() => onDownload()} title="With signature and stamp">PDF</button>
+        <button className="btn btn-ghost" onClick={() => onDownload({ unsigned: true })} title="To print and sign by hand">PDF without sign &amp; stamp</button>
         <button className="btn btn-ghost" onClick={copyLink}>{copied ? "Copied" : "Copy verify link"}</button>
         {doc.type === "offer_letter" && doc.status === "valid" && !hasCertificate && (
           <button className="btn btn-ghost" onClick={() => setOpen(open === "certificate" ? "" : "certificate")}>Issue certificate</button>

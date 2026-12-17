@@ -247,6 +247,8 @@ function signingKey() {
   return crypto.createHmac("sha256", process.env.JWT_SECRET || "").update("crix-issued-documents-v1").digest();
 }
 const signRecord = (contentHash, pdfSha256) => crypto.createHmac("sha256", signingKey()).update(`${contentHash}:${pdfSha256}`).digest("hex");
+// The copy without signature and stamp is signed on its own (it can be made after the record).
+const signPlain = (contentHash, plainSha256) => crypto.createHmac("sha256", signingKey()).update(`plain:${contentHash}:${plainSha256}`).digest("hex");
 
 function safeEqualHex(a, b) {
   const x = Buffer.from(String(a || ""), "hex");
@@ -257,6 +259,9 @@ function safeEqualHex(a, b) {
 function recordIntact(row) {
   const contentHash = sha256(canonicalContent(row));
   return safeEqualHex(contentHash, row.contentHash) && safeEqualHex(signRecord(row.contentHash, row.pdfSha256), row.signature);
+}
+function plainIntact(row) {
+  return !!row.plainSha256 && recordIntact(row) && safeEqualHex(signPlain(row.contentHash, row.plainSha256), row.plainSignature);
 }
 
 // ---------------------------------------------------------------------------
@@ -792,6 +797,13 @@ async function issueDocument(input, { admin, offerLetterId = null } = {}) {
           select: ADMIN_SELECT,
         });
       }, { timeout: 30000 });
+      // The copy without signature and stamp, made now so downloads are instant.
+      // If it fails it is simply made on the first download instead.
+      try {
+        await ensurePlainPdf(created.id);
+      } catch (e) {
+        console.error("[documents] could not make the unsigned copy of", created.refNo, e.message);
+      }
       return { document: created };
     } catch (e) {
       if (e && e.code === "P2002") {
@@ -809,6 +821,29 @@ async function issueDocument(input, { admin, offerLetterId = null } = {}) {
     }
   }
   return { error: "Could not number the document — please try again.", status: 503 };
+}
+
+// The document without the signature and stamp images — for printing and
+// signing by hand. Made from the record's own details and frozen wording (the
+// built-in wording for documents issued before templates), stored once, so
+// every download is the same file and /verify recognises it. Returns the bytes.
+async function ensurePlainPdf(id) {
+  const row = await prisma.issuedDocument.findUnique({ where: { id } });
+  if (!row) return null;
+  if (row.pdfPlain) return Buffer.from(row.pdfPlain);
+  const settings = { signature: null, stamp: null };
+  const content = row.content
+    ? JSON.parse(row.content)
+    : templates.fillTemplate(templates.BUILT_IN[row.type], placeholderValues(row), row.keyAreas);
+  const pdf = await buildPdf({ ...row, content }, settings);
+  const plainSha256 = sha256(pdf);
+  // Only the first of two simultaneous requests stores its copy.
+  await prisma.issuedDocument.updateMany({
+    where: { id, pdfPlain: null },
+    data: { pdfPlain: pdf, plainSha256, plainSignature: signPlain(row.contentHash, plainSha256) },
+  });
+  const saved = await prisma.issuedDocument.findUnique({ where: { id }, select: { pdfPlain: true } });
+  return Buffer.from(saved.pdfPlain);
 }
 
 // A template (saved or being edited) filled in with sample details, as a PDF
@@ -852,7 +887,8 @@ const ADMIN_SELECT = {
   id: true, type: true, refNo: true, serial: true, verifyCode: true, recipientName: true, recipientEmail: true, userId: true,
   college: true, enrollmentNumber: true, domain: true, position: true, mode: true, startDate: true, endDate: true,
   durationLabel: true, issueDate: true, stipend: true, keyAreas: true, signatoryName: true, signatoryTitle: true,
-  offerLetterId: true, templateName: true, content: true, contentHash: true, pdfSha256: true, signature: true, status: true, revokedAt: true, revokeReason: true,
+  offerLetterId: true, templateName: true, content: true, contentHash: true, pdfSha256: true, signature: true,
+  plainSha256: true, plainSignature: true, status: true, revokedAt: true, revokeReason: true,
   issuedByEmail: true, emailedAt: true, verifyCount: true, lastVerifiedAt: true, createdAt: true,
 };
 
@@ -898,8 +934,9 @@ function adminView(row) {
 // The QR / code check: what Crix issued, so a reader can compare it with the paper.
 // No email, and the enrollment number only partly.
 const maskId = (s) => (!s ? "" : s.length <= 4 ? "••••" : `${"•".repeat(Math.min(6, s.length - 4))}${s.slice(-4)}`);
-function verifyView(row) {
-  const intact = recordIntact(row);
+// variant "unsigned": the PDF checked was the copy without signature and stamp.
+function verifyView(row, { variant = "" } = {}) {
+  const intact = variant === "unsigned" ? plainIntact(row) : recordIntact(row);
   return {
     result: !intact ? "tampered" : row.status === "revoked" ? "revoked" : "genuine",
     type: row.type,
@@ -920,9 +957,12 @@ function verifyView(row) {
     signatoryTitle: row.signatoryTitle,
     issuer: COMPANY.legalName,
     revokedAt: row.status === "revoked" ? row.revokedAt : null,
+    ...(variant ? { variant } : {}),
   };
 }
 
+// "Riya Sharma - Offer Letter - CRIX-INT-2026-12-00001.pdf": by the student's name first.
+const studentFileName = (row) => `${normName(row.recipientName).replace(/[^A-Za-z0-9 .-]/g, "").trim() || "Student"} - ${row.type === "offer_letter" ? "Offer Letter" : "Certificate"} - ${row.refNo.replace(/\//g, "-")}.pdf`;
 const fileName = (row) => `${row.type === "offer_letter" ? "Offer Letter" : "Certificate"} - ${normName(row.recipientName).replace(/[^A-Za-z0-9 .-]/g, "")} - ${row.refNo.replace(/\//g, "-")}.pdf`;
 
 module.exports = {
@@ -934,5 +974,5 @@ module.exports = {
   generateVerifyCode, normalizeCode, displayCode, formatRefNo, dedupeKey,
   canonicalContent, sha256, signRecord, recordIntact,
   buildPdf, validateInput, findDuplicate, issueDocument, catchUpCounter,
-  adminView, verifyView, fileName,
+  adminView, verifyView, fileName, studentFileName, ensurePlainPdf, plainIntact,
 };

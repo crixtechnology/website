@@ -47,7 +47,11 @@ function ResultCard({ doc, viaFile }) {
         <span className="doc-result-icon" aria-hidden="true">{r.cls === "ok" ? "✓" : "!"}</span>
         <div>
           <h2>{r.title}</h2>
-          <p>{viaFile && doc.result === "genuine" ? "This PDF is the original file Crix Technology issued, unchanged. " : ""}{r.text}</p>
+          <p>{viaFile && doc.result === "genuine"
+            ? doc.variant === "unsigned"
+              ? "This PDF is the unchanged copy without signature and stamp that Crix Technology issued, for printing and signing by hand. "
+              : "This PDF is the original file Crix Technology issued, unchanged. "
+            : ""}{r.text}</p>
         </div>
       </div>
       <dl className="doc-details">

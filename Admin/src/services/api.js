@@ -704,16 +704,22 @@ export const adminSaveSignatory = (payload) => adminCall("/admin/documents/setti
 export const adminSetDocumentImage = (which, image) => adminCall(`/admin/documents/settings/${which}`, jsonBody("PUT", { image }), "Could not save the image");
 export const adminRemoveDocumentImage = (which) => adminCall(`/admin/documents/settings/${which}`, { method: "DELETE" }, "Could not remove the image");
 export const adminResetDocumentImage = (which) => adminCall(`/admin/documents/settings/${which}/reset`, jsonBody("POST", {}), "Could not restore the image");
-export const adminGetDocumentPdf = (id) => adminFile(`/admin/documents/${id}/pdf`, "Could not download the PDF");
-export async function adminGetDocumentsZip(ids) {
+// unsigned: the copy without signature and stamp.
+export const adminGetDocumentPdf = (id, { unsigned = false } = {}) =>
+  adminFile(`/admin/documents/${id}/pdf${unsigned ? "?variant=unsigned" : ""}`, "Could not download the PDF");
+// One .zip with every document in both versions (with and without signature and
+// stamp), named by student. `which`: { ids } for ticked ones, else the list's
+// filters { q, type, status } — {} for all (revoked ones only when asked for).
+export async function adminGetDocumentsZip(which = {}) {
   try {
-    const res = await authFetch("/admin/documents/zip", { method: "POST", body: JSON.stringify({ ids }) });
+    const res = await authFetch("/admin/documents/zip", { method: "POST", body: JSON.stringify(Array.isArray(which) ? { ids: which } : which) });
     if (res.status === 401) adminLogout();
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));
       return { ok: false, error: data.error || "Could not download the files" };
     }
-    return { ok: true, blob: await res.blob(), filename: "Crix-documents.zip" };
+    const named = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") || "");
+    return { ok: true, blob: await res.blob(), filename: named ? named[1] : "Crix-letters-and-certificates.zip" };
   } catch (e) {
     return { ok: false, error: "Could not download the files" };
   }

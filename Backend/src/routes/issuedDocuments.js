@@ -9,7 +9,8 @@
 //   POST   /admin/documents/:id/certificate    certificate for an offer letter's intern
 //   POST   /admin/documents/:id/revoke|restore
 //   GET    /admin/documents/:id/pdf            the issued file, exactly as issued
-//   POST   /admin/documents/zip                several issued files in one .zip
+//   POST   /admin/documents/zip                all (or the ticked / filtered) documents in one
+//                                              .zip, with and without signature and stamp
 //   GET/PUT /admin/documents/settings          signatory, signature and stamp
 //   GET/POST /admin/documents/templates, PUT/DELETE …/:id   the wording, per domain
 //   POST   /admin/documents/templates/preview  a template filled with sample details
@@ -31,7 +32,7 @@ const router = express.Router();
 const MAX_SHEET_BYTES = 4 * 1024 * 1024;
 const MAX_SHEET_ROWS = 1000;
 const MAX_VERIFY_FILE_BYTES = 8 * 1024 * 1024;
-const MAX_ZIP_FILES = 300;
+const MAX_ZIP_FILES = 3000;
 const LIST_LIMIT = 500;
 
 const verifyLimiter = rateLimit({
@@ -46,23 +47,29 @@ const text = (v) => (typeof v === "string" ? v : v == null ? "" : String(v)).tri
 
 // ============================== Admin ==============================
 
+// The list's search box and filters, as a database query (also used by the zip).
+function listWhere({ q: rawQ, type, status } = {}) {
+  const q = text(rawQ).slice(0, 100);
+  const where = {};
+  if (docs.TYPES.includes(type)) where.type = type;
+  if (["valid", "revoked"].includes(status)) where.status = status;
+  if (q) {
+    where.OR = [
+      { recipientName: { contains: q } },
+      { recipientEmail: { contains: q.toLowerCase() } },
+      { refNo: { contains: q.toUpperCase() } },
+      { domain: { contains: q } },
+      { college: { contains: q } },
+    ];
+    const code = docs.normalizeCode(q);
+    if (code) where.OR.push({ verifyCode: code });
+  }
+  return where;
+}
+
 router.get("/admin/documents", requireAdmin, async (req, res, next) => {
   try {
-    const q = text(req.query.q).slice(0, 100);
-    const where = {};
-    if (docs.TYPES.includes(req.query.type)) where.type = req.query.type;
-    if (["valid", "revoked"].includes(req.query.status)) where.status = req.query.status;
-    if (q) {
-      where.OR = [
-        { recipientName: { contains: q } },
-        { recipientEmail: { contains: q.toLowerCase() } },
-        { refNo: { contains: q.toUpperCase() } },
-        { domain: { contains: q } },
-        { college: { contains: q } },
-      ];
-      const code = docs.normalizeCode(q);
-      if (code) where.OR.push({ verifyCode: code });
-    }
+    const where = listWhere(req.query);
     const [rows, counts] = await Promise.all([
       prisma.issuedDocument.findMany({ where, select: docs.ADMIN_SELECT, orderBy: { createdAt: "desc" }, take: LIST_LIMIT }),
       prisma.issuedDocument.groupBy({ by: ["type", "status"], _count: { _all: true } }),
@@ -292,34 +299,76 @@ router.post("/admin/documents/:id/restore", requireAdmin, async (req, res, next)
 
 router.get("/admin/documents/:id/pdf", requireAdmin, async (req, res, next) => {
   try {
-    const row = await prisma.issuedDocument.findUnique({ where: { id: req.params.id }, select: { pdf: true, type: true, recipientName: true, refNo: true } });
+    // ?variant=unsigned: the copy without signature and stamp.
+    const unsigned = req.query.variant === "unsigned";
+    const row = await prisma.issuedDocument.findUnique({ where: { id: req.params.id }, select: { id: true, pdf: !unsigned, type: true, recipientName: true, refNo: true } });
     if (!row) return res.status(404).json({ ok: false, error: "Document not found." });
+    const pdf = unsigned ? await docs.ensurePlainPdf(row.id) : Buffer.from(row.pdf);
+    const name = docs.studentFileName(row).replace(/\.pdf$/, unsigned ? " (without signature and stamp).pdf" : ".pdf");
     res.set({
       "Content-Type": "application/pdf",
-      "Content-Disposition": `attachment; filename="${docs.fileName(row).replace(/"/g, "")}"`,
+      "Content-Disposition": `attachment; filename="${name.replace(/"/g, "")}"`,
       "Cache-Control": "no-store",
     });
-    res.send(Buffer.from(row.pdf));
+    res.send(pdf);
   } catch (e) {
     next(e);
   }
 });
 
+// Every document in one .zip, in both versions, named by the student:
+//   With signature and stamp/Offer Letters/Riya Sharma - Offer Letter - CRIX-INT-….pdf
+//   Without signature and stamp/Certificates/…
+// Body: { ids } for the ones ticked, else { q, type, status } as in the list
+// (no filters = all). Revoked documents are left out unless the status filter
+// asks for them. Streamed: the files are read from the database a few at a
+// time and written straight into the download.
+const ZIP_BATCH = 20;
+const ZIP_FOLDERS = { signed: "With signature and stamp", unsigned: "Without signature and stamp" };
+const typeFolder = (type) => (type === "offer_letter" ? "Offer Letters" : "Certificates");
+
 router.post("/admin/documents/zip", requireAdmin, async (req, res, next) => {
+  let archive;
   try {
-    const ids = Array.isArray((req.body || {}).ids) ? req.body.ids.filter((x) => typeof x === "string").slice(0, MAX_ZIP_FILES) : [];
-    if (!ids.length) return res.status(400).json({ ok: false, error: "Choose the documents to download." });
-    const rows = await prisma.issuedDocument.findMany({ where: { id: { in: ids } }, select: { pdf: true, type: true, recipientName: true, refNo: true } });
-    const JSZip = require("jszip");
-    const zip = new JSZip();
-    for (const row of rows) {
-      const folder = row.type === "offer_letter" ? "Offer Letters" : "Certificates";
-      zip.file(`${folder}/${docs.fileName(row)}`, Buffer.from(row.pdf));
+    const b = req.body || {};
+    const ids = Array.isArray(b.ids) ? b.ids.filter((x) => typeof x === "string").slice(0, MAX_ZIP_FILES) : [];
+    const where = ids.length ? { id: { in: ids } } : listWhere(b);
+    if (!ids.length && where.status !== "revoked") where.status = "valid";
+    const list = await prisma.issuedDocument.findMany({
+      where, select: { id: true }, orderBy: [{ recipientName: "asc" }, { type: "desc" }, { refNo: "asc" }], take: MAX_ZIP_FILES,
+    });
+    if (!list.length) return res.status(400).json({ ok: false, error: "There are no documents to download." });
+
+    const archiver = require("archiver");
+    archive = archiver("zip", { store: true }); // PDFs are already compressed
+    const day = new Date().toISOString().slice(0, 10);
+    res.set({
+      "Content-Type": "application/zip",
+      "Content-Disposition": `attachment; filename="Crix-letters-and-certificates-${day}.zip"`,
+      "Cache-Control": "no-store",
+      "X-Document-Count": String(list.length),
+    });
+    archive.on("error", (e) => { console.error("[documents] zip failed:", e.message); res.destroy(e); });
+    archive.pipe(res);
+    for (let i = 0; i < list.length; i += ZIP_BATCH) {
+      const batch = list.slice(i, i + ZIP_BATCH).map((r) => r.id);
+      const found = await prisma.issuedDocument.findMany({
+        where: { id: { in: batch } },
+        select: { id: true, pdf: true, pdfPlain: true, type: true, recipientName: true, refNo: true },
+      });
+      // In the list's order (by student name), not the database's.
+      const byId = new Map(found.map((r) => [r.id, r]));
+      for (const row of batch.map((id) => byId.get(id)).filter(Boolean)) {
+        const name = docs.studentFileName(row);
+        archive.append(Buffer.from(row.pdf), { name: `${ZIP_FOLDERS.signed}/${typeFolder(row.type)}/${name}` });
+        const plain = row.pdfPlain ? Buffer.from(row.pdfPlain) : await docs.ensurePlainPdf(row.id);
+        archive.append(plain, { name: `${ZIP_FOLDERS.unsigned}/${typeFolder(row.type)}/${name}` });
+      }
     }
-    const buf = await zip.generateAsync({ type: "nodebuffer", compression: "STORE" });
-    res.set({ "Content-Type": "application/zip", "Content-Disposition": 'attachment; filename="Crix-documents.zip"', "Cache-Control": "no-store" });
-    res.send(buf);
+    await archive.finalize();
   } catch (e) {
+    // Once the download has started there is no way to send an error message.
+    if (res.headersSent) { console.error("[documents] zip failed:", e.message); res.destroy(e); return; }
     next(e);
   }
 });
@@ -479,7 +528,13 @@ router.post(
       const body = req.body;
       if (!Buffer.isBuffer(body) || !body.length) return res.status(400).json({ ok: false, error: "Choose the PDF to check." });
       if (body.slice(0, 5).toString("latin1") !== "%PDF-") return res.status(400).json({ ok: false, error: "That isn't a PDF file." });
-      const row = await prisma.issuedDocument.findUnique({ where: { pdfSha256: docs.sha256(body) }, select: docs.ADMIN_SELECT });
+      const hash = docs.sha256(body);
+      let row = await prisma.issuedDocument.findUnique({ where: { pdfSha256: hash }, select: docs.ADMIN_SELECT });
+      let variant = "";
+      if (!row) {
+        row = await prisma.issuedDocument.findUnique({ where: { plainSha256: hash }, select: docs.ADMIN_SELECT });
+        if (row) variant = "unsigned";
+      }
       if (!row) {
         return res.json({
           ok: true,
@@ -488,7 +543,7 @@ router.post(
         });
       }
       prisma.issuedDocument.update({ where: { id: row.id }, data: { verifyCount: { increment: 1 }, lastVerifiedAt: new Date() } }).catch(() => {});
-      res.json({ ok: true, match: true, document: docs.verifyView(row) });
+      res.json({ ok: true, match: true, document: docs.verifyView(row, { variant }) });
     } catch (e) {
       next(e);
     }

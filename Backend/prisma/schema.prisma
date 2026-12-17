@@ -1066,6 +1066,13 @@ model IssuedDocument {
   pdfSha256        String               @unique @db.Char(64)
   signature        String               @db.Char(64)
   pdf              Bytes                @db.MediumBlob
+  // The same document without the signature and stamp images (to print and
+  // sign by hand), made from the same frozen wording — utils/issuedDocuments.js
+  // ensurePlainPdf. Its fingerprint is checked on /verify like the original's,
+  // and signed separately (made later than the record for older documents).
+  pdfPlain         Bytes?               @db.MediumBlob
+  plainSha256      String?              @unique @db.Char(64)
+  plainSignature   String?              @db.Char(64)
   status           IssuedDocumentStatus @default(valid)
   revokedAt        DateTime?
   revokeReason     String               @default("") @db.VarChar(255)
