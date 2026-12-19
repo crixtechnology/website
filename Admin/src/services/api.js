@@ -643,6 +643,9 @@ export const adminGetJobApplications = (filters) => adminCall(`/admin/job-applic
 export const adminGetJobApplication = (id) => adminCall(`/admin/job-applications/${id}`, {}, "Could not load this applicant");
 // action: "shortlist" | "not_shortlist" | "schedule_interview" | "select" | "reject"
 export const adminSetJobApplicationStatus = (id, payload) => adminCall(`/admin/job-applications/${id}/status`, jsonBody("POST", payload), "Could not update the application");
+// One decision for many applications. action: "shortlist" | "select" | "reject"; at most 25 ids per call.
+// Answers { ok, done: [{ _id, status }], skipped: [{ _id, status }] }.
+export const adminBulkJobApplicationStatus = (ids, action) => adminCall("/admin/job-applications/bulk-status", jsonBody("POST", { ids, action }), "Could not update the applications");
 export const adminAllowRetest = (id) => adminCall(`/admin/job-applications/${id}/retest`, jsonBody("POST", {}), "Could not reset the test");
 // Gives test access on a waiting application, or (adminGiveTestAccess) directly to a student for a role.
 export const adminGrantTestAccess = (id) => adminCall(`/admin/job-applications/${id}/grant-test`, jsonBody("POST", {}), "Could not give test access");

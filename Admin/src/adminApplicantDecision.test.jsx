@@ -61,3 +61,59 @@ it("once shortlisted or interviewed, the same button reads Not selected", async 
   const no = [...container.querySelectorAll(".admin-actions button")].find((b) => b.textContent.trim() === "Not selected");
   expect(no.disabled).toBe(false);
 });
+
+// Ticking applicants and deciding them together, without opening each one.
+describe("bulk decisions", () => {
+  const app = (id, status, name = id, role = "Web Intern") => ({ _id: id, status, statusLabel: status, user: { name }, opening: { title: role, audience: "general" }, attempt: null });
+  async function openList(applications) {
+    api.getAdminToken.mockReturnValue("token");
+    api.adminGetJobOpenings.mockResolvedValue({ ok: true, openings: [] });
+    api.adminGetUsers.mockResolvedValue({ ok: true, users: [] });
+    api.adminGetJobApplications.mockResolvedValue({ ok: true, applications, summary: {}, statuses: {} });
+    api.adminBulkJobApplicationStatus.mockImplementation(async (ids) => ({ ok: true, done: ids.map((_id) => ({ _id })), skipped: [] }));
+    await act(async () => {
+      root.render(
+        <UserContext.Provider value={{ user: { email: "admin@example.com" }, isLoggedIn: true, isAdmin: true, logout: jest.fn() }}>
+          <MemoryRouter><AdminApplicants /></MemoryRouter>
+        </UserContext.Provider>
+      );
+    });
+  }
+  const boxes = () => [...container.querySelectorAll("input[type=checkbox]")]; // [0] is "select all"
+  const button = (start) => [...container.querySelectorAll(".admin-actions button")].find((b) => b.textContent.startsWith(start));
+  const click = (el) => act(async () => { el.click(); });
+
+  it("selects one, or everyone shown, and counts who each decision applies to", async () => {
+    await openList([app("a1", "submitted"), app("a2", "shortlisted"), app("a3", "test_pending")]);
+    expect(button("Select")).toBeUndefined();
+    await click(boxes()[1]);
+    expect(button("Select").textContent).toBe("Select (1)");
+    await click(boxes()[0]);
+    expect(["Select", "Shortlist", "Reject"].map((b) => button(b).textContent)).toEqual(["Select (2)", "Shortlist (1)", "Reject (2)"]);
+    await click(button("Reject"));
+    expect(window.confirm.mock.calls[0][0]).toMatch(/Reject 2 applicants for Web Intern.*1 other ticked applicant will be skipped/s);
+    expect(api.adminBulkJobApplicationStatus).toHaveBeenCalledWith(["a1", "a2"], "reject");
+    expect(container.textContent).toContain("2 applicants rejected and notified.");
+    expect(boxes().some((b) => b.checked)).toBe(false);
+  });
+
+  it("does nothing when the admin cancels, and warns before selecting straight from a test", async () => {
+    window.confirm = jest.fn(() => false);
+    await openList([app("a1", "submitted")]);
+    await click(boxes()[0]);
+    await click(button("Select"));
+    expect(window.confirm.mock.calls[0][0]).toMatch(/without a shortlist or interview/);
+    expect(api.adminBulkJobApplicationStatus).not.toHaveBeenCalled();
+  });
+
+  it("sends a long list in slices, and says how far it got when one fails", async () => {
+    await openList(Array.from({ length: 60 }, (_, i) => app(`a${i}`, "submitted")));
+    api.adminBulkJobApplicationStatus
+      .mockImplementationOnce(async (ids) => ({ ok: true, done: ids.map((_id) => ({ _id })), skipped: [] }))
+      .mockImplementationOnce(async () => ({ ok: false, error: "No connection." }));
+    await click(boxes()[0]);
+    await click(button("Shortlist"));
+    expect(api.adminBulkJobApplicationStatus.mock.calls.map((c) => c[0].length)).toEqual([25, 25]);
+    expect(container.textContent).toContain("No connection. 25 of 60 were shortlisted before it stopped");
+  });
+});

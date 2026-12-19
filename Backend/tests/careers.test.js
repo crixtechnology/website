@@ -1248,3 +1248,57 @@ describe("a free internship role's group", () => {
     expect((await asAdmin(request(app).post("/api/admin/job-openings")).send({ title: "Bad", group: 7 })).status).toBe(400);
   });
 });
+
+describe("deciding many applications at once (admin)", () => {
+  let role, n = 0;
+  const bulk = (body) => asAdmin(request(app).post("/api/admin/job-applications/bulk-status")).send(body);
+  const statusOf = async (id) => (await prisma.jobApplication.findUnique({ where: { id } })).status;
+  // An application already at `status`, without sitting a whole test for each.
+  const applicant = async (status) => {
+    n += 1;
+    const user = await prisma.user.create({ data: { name: `Bulk ${n}`, email: `bulk${n}@example.com`, passwordHash: "x", role: "student" } });
+    const a = await prisma.jobApplication.create({ data: { userId: user.id, openingId: role._id, status } });
+    return { id: a.id, userId: user.id, email: user.email };
+  };
+  beforeAll(async () => { role = await opening({ title: "Bulk Role" }); });
+  beforeEach(() => mailer.sendApplicationStatusEmail.mockClear());
+
+  it("selects straight from the test, telling each candidate, and skips a test not taken or already decided", async () => {
+    const [tested, interviewed, pending, decided] = await Promise.all(["submitted", "interview_scheduled", "test_pending", "rejected"].map(applicant));
+    const res = await bulk({ action: "select", ids: [tested.id, interviewed.id, pending.id, decided.id, tested.id, "no-such-id"] });
+    expect(res.status).toBe(200);
+    expect(res.body.done).toEqual([{ _id: tested.id, status: "selected" }, { _id: interviewed.id, status: "selected" }]);
+    expect(res.body.skipped).toEqual([{ _id: pending.id, status: "test_pending" }, { _id: decided.id, status: "rejected" }, { _id: "no-such-id", status: null }]);
+    expect(await statusOf(pending.id)).toBe("test_pending");
+    expect(await statusOf(decided.id)).toBe("rejected");
+    expect((await prisma.jobApplication.findUnique({ where: { id: tested.id } })).closedAt).toBeTruthy();
+    expect(mailer.sendApplicationStatusEmail.mock.calls.map((c) => [c[0].to, c[0].status]).sort()).toEqual([[tested.email, "selected"], [interviewed.email, "selected"]].sort());
+    expect(await prisma.notification.count({ where: { userId: tested.userId } })).toBe(1);
+    expect(await prisma.notification.count({ where: { userId: pending.userId } })).toBe(0);
+  });
+
+  it("rejects each with the message for how far they got, and can shortlist again", async () => {
+    const [tested, shortlisted] = await Promise.all(["submitted", "shortlisted"].map(applicant));
+    const res = await bulk({ action: "reject", ids: [tested.id, shortlisted.id] });
+    expect(res.body.done).toEqual([{ _id: tested.id, status: "not_shortlisted" }, { _id: shortlisted.id, status: "rejected" }]);
+    const again = await bulk({ action: "shortlist", ids: [tested.id, shortlisted.id] });
+    expect(again.body.done).toEqual([{ _id: tested.id, status: "shortlisted" }]);
+    expect((await prisma.jobApplication.findUnique({ where: { id: tested.id } })).closedAt).toBeNull();
+  });
+
+  it("decides each one only once when two admins press at the same moment", async () => {
+    const a = await applicant("submitted");
+    const answers = await Promise.all([bulk({ action: "select", ids: [a.id] }), bulk({ action: "reject", ids: [a.id] })]);
+    expect(answers.reduce((sum, r) => sum + r.body.done.length, 0)).toBe(1);
+    expect(mailer.sendApplicationStatusEmail).toHaveBeenCalledTimes(1);
+  });
+
+  it("is for admins, and checks what it is sent", async () => {
+    const a = await applicant("submitted");
+    expect((await request(app).post("/api/admin/job-applications/bulk-status").send({ action: "select", ids: [a.id] })).status).toBe(401);
+    for (const body of [{ action: "constructor", ids: [a.id] }, { action: "schedule_interview", ids: [a.id] }, { action: "select", ids: [] }, { action: "select", ids: "x" }, { action: "select", ids: Array.from({ length: 26 }, (_, i) => `x${i}`) }, {}]) {
+      expect((await bulk(body)).status).toBe(400);
+    }
+    expect(await statusOf(a.id)).toBe("submitted");
+  });
+});
