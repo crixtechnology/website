@@ -316,14 +316,14 @@ function DocumentRow({ doc, checked, hasCertificate, hasLor, templates, onCheck,
           <span className={`admin-pill ${doc.status === "revoked" ? "expired" : "read"}`}>{TYPE_LABEL[doc.type]}{doc.status === "revoked" ? " · revoked" : ""}</span>
           {!doc.intact && <span className="admin-pill expired" title="This record no longer matches what was signed when it was issued">record changed!</span>}
         </b>
-        <span className="admin-row-meta">{doc.refNo} · code {doc.verifyCode} · {doc.recipientEmail}{doc.hasAccount ? "" : " (no account)"}</span>
+        <span className="admin-row-meta">{doc.refNo} · {doc.old ? "issued before the registry — verified by ref no. + name, or the PDF" : `code ${doc.verifyCode} · ${doc.recipientEmail}${doc.hasAccount ? "" : " (no account)"}`}</span>
         <span className="admin-row-meta">
           {doc.domain} · {fmt(doc.startDate)} – {fmt(doc.endDate)} ({doc.durationLabel}) · {doc.mode}{doc.college ? ` · ${doc.college}` : ""}
         </span>
         <span className="admin-row-meta">
           Issued {fmt(doc.issueDate)}{doc.issuedByEmail ? ` by ${doc.issuedByEmail}` : ""}{doc.templateName ? ` · template: ${doc.templateName}` : ""} · checked {doc.verifyCount} time{doc.verifyCount === 1 ? "" : "s"}
           {" · "}
-          {doc.emailedAt
+          {doc.old ? "original PDF" : doc.emailedAt
             ? `emailed ${fmtTime(doc.emailedAt)}`
             : doc.emailError ? <span style={{ color: "var(--danger)" }}>not emailed: {doc.emailError}</span> : "not emailed"}
           {doc.status === "revoked" && doc.revokeReason ? ` · revoked: ${doc.revokeReason}` : ""}
@@ -331,18 +331,18 @@ function DocumentRow({ doc, checked, hasCertificate, hasLor, templates, onCheck,
       </div>
       <div className="admin-row-actions" style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
         <button className="btn btn-ghost" onClick={() => onDownload()} title="With signature and stamp" aria-label={`PDF of ${doc.refNo}, with signature and stamp`}>PDF</button>
-        <button className="btn btn-ghost" onClick={() => onDownload({ unsigned: true })} title="To print and sign by hand" aria-label={`PDF of ${doc.refNo} without signature and stamp`}>PDF without sign &amp; stamp</button>
+        {!doc.old && <button className="btn btn-ghost" onClick={() => onDownload({ unsigned: true })} title="To print and sign by hand" aria-label={`PDF of ${doc.refNo} without signature and stamp`}>PDF without sign &amp; stamp</button>}
         <button className="btn btn-ghost" onClick={copyLink}>{copied ? "Copied" : "Copy verify link"}</button>
-        {doc.status === "valid" && (
+        {doc.status === "valid" && !doc.old && (
           <button className="btn btn-ghost" disabled={busy} onClick={sendEmail} title={`Sends it to ${doc.recipientEmail}, with signature and stamp`}
             aria-label={`${doc.emailedAt ? "Resend email" : "Email"} ${doc.refNo} to ${doc.recipientEmail}`}>
             {busy === "email" ? "Sending…" : doc.emailedAt ? "Resend email" : "Email to student"}
           </button>
         )}
-        {doc.type === "offer_letter" && doc.status === "valid" && !hasCertificate && (
+        {doc.type === "offer_letter" && doc.status === "valid" && !doc.old && !hasCertificate && (
           <button className="btn btn-ghost" onClick={() => setOpen(open === "certificate" ? "" : "certificate")}>Issue certificate</button>
         )}
-        {doc.type === "certificate" && doc.status === "valid" && !hasLor && (
+        {doc.type === "certificate" && doc.status === "valid" && !doc.old && !hasLor && (
           <button className="btn btn-ghost" onClick={() => setOpen(open === "lor" ? "" : "lor")}>Issue LOR</button>
         )}
         {doc.status === "valid"

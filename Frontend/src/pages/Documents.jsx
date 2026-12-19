@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { usePageMeta, routeMeta } from "../hooks/usePageMeta.js";
 import { useNoIndex } from "../hooks/useNoIndex.js";
-import { verifyDocumentCode, verifyDocumentFile } from "../services/api.js";
+import { verifyDocumentCode, verifyDocumentFile, verifyDocumentRef } from "../services/api.js";
 import "../styles/documents.css";
 
 // Offer letters & certificates issued by Crix (Admin → Letters & certificates).
@@ -71,9 +71,11 @@ export function VerifyDocument() {
   usePageMeta({ ...routeMeta("/verify"), canonicalPath: "/verify" });
   useNoIndex(!!codeParam);
   const [code, setCode] = useState(codeParam || "");
+  const [ref, setRef] = useState({ refNo: "", name: "" });
   const [busy, setBusy] = useState("");
   const [result, setResult] = useState(null); // { doc, viaFile } | { error } | { fileMismatch }
   const fileRef = useRef(null);
+  const nameRef = useRef(null);
 
   const check = async (value) => {
     const v = String(value || "").trim();
@@ -94,9 +96,28 @@ export function VerifyDocument() {
     e.preventDefault();
     const clean = code.trim();
     if (!clean) return;
+    // A reference no. typed here: it needs the name with it, in the form below.
+    if (/^crix\s*\//i.test(clean)) {
+      setRef((r) => ({ ...r, refNo: clean }));
+      setCode("");
+      setResult(null);
+      nameRef.current?.focus();
+      return;
+    }
     const tail = clean.split("/").filter(Boolean).pop();
     if (tail && tail.toUpperCase() !== String(codeParam || "").toUpperCase()) navigate(`/verify/${encodeURIComponent(tail)}`);
     else check(clean);
+  };
+
+  const onRef = async (e) => {
+    e.preventDefault();
+    if (!ref.refNo.trim() || !ref.name.trim() || busy) return;
+    setBusy("ref");
+    setResult(null);
+    const res = await verifyDocumentRef(ref.refNo.trim(), ref.name.trim());
+    setBusy("");
+    if (res.ok && res.document) setResult({ doc: res.document });
+    else setResult({ error: res.error || "Couldn't check that document.", notFound: res.result === "not_found" });
   };
 
   const onFile = async (e) => {
@@ -119,8 +140,8 @@ export function VerifyDocument() {
         <span className="eyebrow">Document verification</span>
         <h1 className="title-lg" style={{ margin: "14px 0 12px" }}>Is this offer letter or certificate genuine?</h1>
         <p className="doc-lead">
-          Every offer letter and certificate from Crix Technology has a reference no., a 10-character verification code and a QR code at the
-          bottom. Scan the QR code, enter the code, or upload the PDF to see exactly what we issued.
+          Scan the QR code at the bottom of the document, enter its 10-character verification code, or upload the PDF to see exactly what we
+          issued. An older document without a code is checked by its reference no. and name.
         </p>
 
         <div className="doc-panels">
@@ -141,6 +162,19 @@ export function VerifyDocument() {
               <input ref={fileRef} type="file" accept="application/pdf,.pdf" onChange={onFile} disabled={!!busy} style={{ display: "none" }} />
             </label>
           </div>
+          <form className="doc-panel doc-panel--wide" onSubmit={onRef}>
+            <h2>No code on it? Use the reference no. and name</h2>
+            <p className="doc-note">For offer letters and certificates issued before December 2026. Type both as printed on the document.</p>
+            <div className="doc-input-row">
+              <label htmlFor="doc-ref" className="sr-only">Reference no. or certificate no.</label>
+              <input id="doc-ref" value={ref.refNo} onChange={(e) => setRef((r) => ({ ...r, refNo: e.target.value }))}
+                placeholder="Reference no., e.g. CRIX/CERT/2026/07/…" autoComplete="off" spellCheck="false" maxLength={60} />
+              <label htmlFor="doc-name" className="sr-only">Full name on the document</label>
+              <input id="doc-name" ref={nameRef} value={ref.name} onChange={(e) => setRef((r) => ({ ...r, name: e.target.value }))}
+                placeholder="Full name on the document" autoComplete="off" spellCheck="false" maxLength={120} />
+              <button className="btn btn-solid" disabled={!!busy || !ref.refNo.trim() || !ref.name.trim()}>{busy === "ref" ? "Checking…" : "Verify"}</button>
+            </div>
+          </form>
         </div>
 
         {result && result.doc && <ResultCard doc={result.doc} viaFile={result.viaFile} />}
