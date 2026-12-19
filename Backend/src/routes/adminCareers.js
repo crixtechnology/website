@@ -690,6 +690,72 @@ function statusNotice(status, roleTitle, interviewText) {
   }
 }
 
+// Moves one application to data.status and tells the candidate (dashboard and
+// email). Returns it, or null when it isn't in one of the `from` statuses.
+async function moveApplication(id, from, data, adminId) {
+  // Compare-and-swap on the current status: two admins acting at once can't both win.
+  const changed = await prisma.jobApplication.updateMany({ where: { id, status: { in: from } }, data });
+  if (changed.count === 0) return null;
+  const application = await prisma.jobApplication.findUnique({ where: { id }, include: LIST_INCLUDE });
+  console.log(`[admin] ${adminId} moved job application ${application.id} to ${application.status}`);
+  if (application.user) {
+    const roleTitle = application.opening ? application.opening.title : "the role";
+    const notice = statusNotice(application.status, roleTitle, `${ist(application.interviewAt)} IST`);
+    await addNotification(application.user.id, { ...notice, link: "/dashboard?tab=applications" });
+    sendCareerEmail("sendApplicationStatusEmail", {
+      to: application.user.email,
+      name: application.user.name,
+      roleTitle,
+      status: application.status,
+      interviewAt: application.interviewAt,
+      interviewLink: application.interviewLink,
+    });
+  }
+  return application;
+}
+
+// The same decision for many applications at once, without opening each one.
+// Unlike the single decision above, "select" may skip the shortlist and the
+// interview; "reject" gives each candidate the message for how far they got.
+// An application with no finished test can't be decided: it is skipped.
+const BULK_ACTIONS = {
+  shortlist: { submitted: "shortlisted", not_shortlisted: "shortlisted" },
+  select: { submitted: "selected", shortlisted: "selected", interview_scheduled: "selected" },
+  reject: { submitted: "not_shortlisted", shortlisted: "rejected", interview_scheduled: "rejected" },
+};
+// The admin page sends long lists in slices, so a request stays short and the
+// emails don't all go out in the same moment.
+const MAX_BULK = 25;
+
+// Body: { ids: [...], action }. Answers { done: [{ _id, status }], skipped: [{ _id, status }] }.
+router.post("/admin/job-applications/bulk-status", requireAdmin, async (req, res, next) => {
+  try {
+    const { ids: rawIds, action } = req.body || {};
+    const moves = typeof action === "string" && Object.prototype.hasOwnProperty.call(BULK_ACTIONS, action) ? BULK_ACTIONS[action] : null;
+    if (!moves) return res.status(400).json({ ok: false, error: `action must be one of: ${Object.keys(BULK_ACTIONS).join(", ")}` });
+    const ids = Array.isArray(rawIds) ? [...new Set(rawIds.filter((x) => typeof x === "string" && x))] : [];
+    if (!ids.length) return res.status(400).json({ ok: false, error: "Choose at least one applicant." });
+    if (ids.length > MAX_BULK) return res.status(400).json({ ok: false, error: `Up to ${MAX_BULK} applicants at a time.` });
+
+    const found = await prisma.jobApplication.findMany({ where: { id: { in: ids } }, select: { id: true, status: true } });
+    const statusOf = new Map(found.map((a) => [a.id, a.status]));
+    const done = [];
+    const skipped = [];
+    for (const id of ids) {
+      const status = statusOf.get(id);
+      const to = status && moves[status];
+      const data = { status: to, closedAt: FINAL_STATUSES.includes(to) ? new Date() : null, clearedAt: null };
+      // Only from the status just read: if someone else changed it meanwhile, it is skipped.
+      const moved = to ? await moveApplication(id, [status], data, req.admin.sub) : null;
+      if (moved) done.push({ _id: id, status: moved.status });
+      else skipped.push({ _id: id, status: status || null });
+    }
+    res.json({ ok: true, done, skipped });
+  } catch (e) {
+    next(e);
+  }
+});
+
 // Body: { action, interviewAt?, interviewLink?, note? }. The candidate gets an
 // email and a dashboard notification for every change.
 router.post("/admin/job-applications/:id/status", requireAdmin, async (req, res, next) => {
@@ -726,30 +792,13 @@ router.post("/admin/job-applications/:id/status", requireAdmin, async (req, res,
       const target = await prisma.jobApplication.findUnique({ where: { id: req.params.id }, select: { opening: { select: { audience: true } } } });
       if (target && target.opening && target.opening.audience === "free") from = ["submitted", ...from];
     }
-    // Compare-and-swap on the current status: two admins acting at once can't both win.
-    const changed = await prisma.jobApplication.updateMany({ where: { id: req.params.id, status: { in: from } }, data });
-    if (changed.count === 0) {
+    const application = await moveApplication(req.params.id, from, data, req.admin.sub);
+    if (!application) {
       const existing = await prisma.jobApplication.findUnique({ where: { id: req.params.id }, select: { status: true } });
       if (!existing) return res.status(404).json({ ok: false, error: "Application not found" });
       return res.status(400).json({ ok: false, error: `That isn't possible while the application is "${STATUS_LABELS[existing.status] || existing.status}".` });
     }
 
-    const application = await prisma.jobApplication.findUnique({ where: { id: req.params.id }, include: LIST_INCLUDE });
-    console.log(`[admin] ${req.admin.sub} moved job application ${application.id} to ${application.status}`);
-
-    if (application.user) {
-      const roleTitle = application.opening ? application.opening.title : "the role";
-      const notice = statusNotice(application.status, roleTitle, `${ist(application.interviewAt)} IST`);
-      await addNotification(application.user.id, { ...notice, link: "/dashboard?tab=applications" });
-      sendCareerEmail("sendApplicationStatusEmail", {
-        to: application.user.email,
-        name: application.user.name,
-        roleTitle,
-        status: application.status,
-        interviewAt: application.interviewAt,
-        interviewLink: application.interviewLink,
-      });
-    }
     res.json({ ok: true, application: shapeApplicant(application) });
   } catch (e) {
     next(e);

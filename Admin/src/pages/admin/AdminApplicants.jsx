@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom";
 import {
   getAdminToken, adminGetJobApplications, adminGetJobApplication, adminSetJobApplicationStatus, adminAllowRetest,
   adminExportJobApplications, adminGetJobOpenings, adminGetTestSnapshot, adminGetApplicationCv,
-  adminGrantTestAccess, adminGiveTestAccess, adminRevokeTestAccess, adminGetUsers,
+  adminBulkJobApplicationStatus, adminGrantTestAccess, adminGiveTestAccess, adminRevokeTestAccess, adminGetUsers,
 } from "../../services/api.js";
 import { UserContext } from "../../context/UserContext.jsx";
 import { usePageMeta } from "../../hooks/usePageMeta.js";
@@ -397,6 +397,16 @@ function GiveTestAccess({ openings, onGiven }) {
   );
 }
 
+// Decisions for every ticked applicant at once, and the statuses each one works
+// from (the server's BULK_ACTIONS in routes/adminCareers.js).
+const BULK = {
+  select: { label: "Select", from: ["submitted", "shortlisted", "interview_scheduled"], done: "selected" },
+  shortlist: { label: "Shortlist", from: ["submitted", "not_shortlisted"], done: "shortlisted" },
+  reject: { label: "Reject", from: ["submitted", "shortlisted", "interview_scheduled"], done: "rejected" },
+};
+const BULK_SLICE = 25; // the most the server takes per request
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
 export default function AdminApplicants() {
   usePageMeta({ title: "Applicants | Crix Technology" });
   const navigate = useNavigate();
@@ -414,6 +424,8 @@ export default function AdminApplicants() {
   const [exporting, setExporting] = useState(false);
   const [rowBusy, setRowBusy] = useState("");
   const [notice, setNotice] = useState({ kind: "", text: "" });
+  const [ticked, setTicked] = useState(() => new Set());
+  const [bulk, setBulk] = useState(null); // { action, done, total } while a bulk decision runs
 
   const filters = { q, status, openingId };
   const load = async (f) => {
@@ -438,6 +450,46 @@ export default function AdminApplicants() {
     setRowBusy("");
     if (res.ok) { setNotice({ kind: "ok", text: `${a.user?.name || "The candidate"} can take the test now and has been notified.` }); load(filters); }
     else setNotice({ kind: "error", text: res.error || "Could not give test access." });
+  };
+
+  // Only applicants on screen count, so one hidden by a filter is never decided by accident.
+  const picked = applications.filter((a) => ticked.has(a._id));
+  const tick = (id, on) => setTicked((s) => { const n = new Set(s); if (on) n.add(id); else n.delete(id); return n; });
+  const canBulk = (action) => picked.filter((a) => BULK[action].from.includes(a.status));
+
+  const decide = async (action) => {
+    const list = canBulk(action);
+    if (bulk || !list.length) return;
+    const skipped = picked.length - list.length;
+    const roles = [...new Set(list.map((a) => a.opening?.title || "a role"))];
+    const early = action === "select" ? list.filter((a) => a.status === "submitted" && a.opening?.audience !== "free").length : 0;
+    const full = action === "select" ? [...new Set(list.filter((a) => a.opening?.positions && a.opening.positions.left === 0).map((a) => a.opening.title))] : [];
+    const lines = [
+      `${BULK[action].label} ${plural(list.length, "applicant")} for ${roles.length > 3 ? `${roles.length} roles` : roles.join(", ")}?`,
+      "Each one is emailed and notified on their dashboard straight away. This can't be undone for everyone at once.",
+      early ? `${early} ${early === 1 ? "has" : "have"} only taken the test: they are selected without a shortlist or interview.` : "",
+      full.length ? `All positions are already filled for: ${full.join(", ")}.` : "",
+      skipped ? `${plural(skipped, "other ticked applicant")} will be skipped: their status doesn't allow this.` : "",
+    ].filter(Boolean);
+    if (!window.confirm(lines.join("\n\n"))) return;
+
+    setNotice({ kind: "", text: "" });
+    const ids = list.map((a) => a._id);
+    let done = 0;
+    let error = "";
+    for (let i = 0; i < ids.length; i += BULK_SLICE) {
+      setBulk({ action, done: i, total: ids.length });
+      const res = await adminBulkJobApplicationStatus(ids.slice(i, i + BULK_SLICE), action);
+      if (!res.ok) { error = res.error || "Could not update the applications."; break; }
+      done += res.done.length;
+    }
+    setBulk(null);
+    setTicked(new Set());
+    const left = ids.length - done;
+    setNotice(error
+      ? { kind: "error", text: `${error} ${done} of ${ids.length} were ${BULK[action].done} before it stopped; the list below is up to date.` }
+      : { kind: "ok", text: `${plural(done, "applicant")} ${BULK[action].done} and notified.${left ? ` ${left} had already changed and ${left === 1 ? "was" : "were"} left alone.` : ""}` });
+    load(filters);
   };
 
   const exportExcel = async () => {
@@ -508,10 +560,33 @@ export default function AdminApplicants() {
             ) : applications.length === 0 ? (
               <p style={{ color: "var(--muted)", marginTop: 20 }}>{q || status || openingId ? "No applicants match that." : "No applicants yet."}</p>
             ) : (
-              <div className="admin-list" style={{ marginTop: 20 }}>
+              <>
+              <div className="admin-actions" style={{ marginTop: 20, alignItems: "center" }}>
+                <label className="check-row" style={{ margin: 0 }}>
+                  <input type="checkbox" disabled={!!bulk} checked={picked.length === applications.length}
+                    ref={(el) => { if (el) el.indeterminate = picked.length > 0 && picked.length < applications.length; }}
+                    onChange={(e) => setTicked(e.target.checked ? new Set(applications.map((a) => a._id)) : new Set())} />
+                  <span>{picked.length ? `${picked.length} of ${applications.length} ticked` : `Select all ${applications.length} shown`}</span>
+                </label>
+                {picked.length > 0 && Object.keys(BULK).map((action) => {
+                  const n = canBulk(action).length;
+                  return (
+                    <button key={action} className={`btn ${action === "select" ? "btn-solid" : "btn-ghost"}${action === "reject" ? " admin-danger" : ""}`}
+                      disabled={!!bulk || !n} onClick={() => decide(action)}>
+                      {bulk && bulk.action === action ? `Working… ${bulk.done} of ${bulk.total}` : `${BULK[action].label} (${n})`}
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="form-note" style={{ margin: "8px 0 0" }}>
+                Choose a role above to take everyone who applied for it. Applicants who haven't finished their test can't be decided yet and are skipped.
+              </p>
+              <div className="admin-list" style={{ marginTop: 14 }}>
                 {applications.map((a) => (
                   <div className="admin-row" key={a._id}>
-                    <div className="admin-row-main">
+                    <input type="checkbox" checked={ticked.has(a._id)} disabled={!!bulk} onChange={(e) => tick(a._id, e.target.checked)}
+                      aria-label={`Tick ${a.user?.name || "applicant"}, ${a.opening?.title || "role"}`} />
+                    <div className="admin-row-main" style={{ flex: "1 1 260px" }}>
                       <b>{a.user?.name || "—"} <span className={`admin-pill ${STATUS_PILL[a.status] || "read"}`}>{a.statusLabel}</span></b>
                       <span className="admin-row-meta">{a.opening?.title} · {a.user?.email}{a.user?.phone ? ` · ${a.user.phone}` : ""}</span>
                       <span className="admin-row-meta">
@@ -536,6 +611,7 @@ export default function AdminApplicants() {
                   </div>
                 ))}
               </div>
+              </>
             )}
           </>
         )}
