@@ -20,6 +20,7 @@
 //
 // Public (no login, rate limited):
 //   GET  /documents/verify/:code      what Crix issued under that code (QR target)
+//   POST /documents/verify-ref        the same, by reference no. + the name on it
 //   POST /documents/verify-file       is this PDF byte-for-byte an issued file?
 const express = require("express");
 const rateLimit = require("express-rate-limit");
@@ -337,8 +338,11 @@ router.post("/admin/documents/:id/restore", requireAdmin, async (req, res, next)
     const row = await prisma.issuedDocument.findUnique({ where: { id: req.params.id }, select: docs.ADMIN_SELECT });
     if (!row) return res.status(404).json({ ok: false, error: "Document not found." });
     if (row.status === "valid") return res.status(409).json({ ok: false, error: "It is not revoked." });
-    const key = docs.dedupeKey(row);
-    const clash = await prisma.issuedDocument.findUnique({ where: { dedupeKey: key }, select: { refNo: true } });
+    // An old document has no email, which the key is made from: checked by name instead.
+    const key = docs.isOld(row) ? null : docs.dedupeKey(row);
+    const clash = key
+      ? await prisma.issuedDocument.findUnique({ where: { dedupeKey: key }, select: { refNo: true } })
+      : await docs.findDuplicate(row);
     if (clash) return res.status(409).json({ ok: false, error: `${clash.refNo} has been issued in its place — revoke that one first.` });
     const updated = await prisma.issuedDocument.update({
       where: { id: row.id },
@@ -358,6 +362,7 @@ router.get("/admin/documents/:id/pdf", requireAdmin, async (req, res, next) => {
     const row = await prisma.issuedDocument.findUnique({ where: { id: req.params.id }, select: { id: true, pdf: !unsigned, type: true, recipientName: true, refNo: true } });
     if (!row) return res.status(404).json({ ok: false, error: "Document not found." });
     const pdf = unsigned ? await docs.ensurePlainPdf(row.id) : Buffer.from(row.pdf);
+    if (!pdf) return res.status(409).json({ ok: false, error: "This was issued before the registry: only its original PDF exists." });
     const name = docs.studentFileName(row).replace(/\.pdf$/, unsigned ? " (without signature and stamp).pdf" : ".pdf");
     res.set({
       "Content-Type": "application/pdf",
@@ -416,7 +421,7 @@ router.post("/admin/documents/zip", requireAdmin, async (req, res, next) => {
         const name = docs.studentFileName(row);
         archive.append(Buffer.from(row.pdf), { name: `${ZIP_FOLDERS.signed}/${typeFolder(row.type)}/${name}` });
         const plain = row.pdfPlain ? Buffer.from(row.pdfPlain) : await docs.ensurePlainPdf(row.id);
-        archive.append(plain, { name: `${ZIP_FOLDERS.unsigned}/${typeFolder(row.type)}/${name}` });
+        if (plain) archive.append(plain, { name: `${ZIP_FOLDERS.unsigned}/${typeFolder(row.type)}/${name}` });
       }
     }
     await archive.finalize();
@@ -573,6 +578,21 @@ router.get("/documents/verify/:code", verifyLimiter, async (req, res, next) => {
   }
 });
 
+// By reference no. and the name on it: for documents issued before verification
+// codes. POST, so neither ends up in a URL or an access log.
+router.post("/documents/verify-ref", verifyLimiter, async (req, res, next) => {
+  try {
+    const b = req.body || {};
+    if (!text(b.refNo) || !text(b.name)) return res.status(400).json({ ok: false, error: "Enter the reference no. and the full name, as printed on the document." });
+    const row = await docs.findByRefAndName(text(b.refNo).slice(0, 60), text(b.name).slice(0, 120));
+    if (!row) return res.status(404).json({ ok: false, result: "not_found", error: "No document was issued with this reference no. and name. Check that both are typed exactly as printed — if they are, the document is not genuine." });
+    prisma.issuedDocument.update({ where: { id: row.id }, data: { verifyCount: { increment: 1 }, lastVerifiedAt: new Date() } }).catch(() => {});
+    res.json({ ok: true, document: docs.verifyView(row) });
+  } catch (e) {
+    next(e);
+  }
+});
+
 router.post(
   "/documents/verify-file",
   verifyLimiter,
@@ -593,7 +613,7 @@ router.post(
         return res.json({
           ok: true,
           match: false,
-          message: "This file is not an original issued by Crix Technology. It may have been edited, re-saved or made elsewhere. Check the document with its verification code or QR code instead.",
+          message: "This file is not an original issued by Crix Technology. It may have been edited, re-saved or made elsewhere. Check the document with its verification code or QR code instead, or with its reference no. and name.",
         });
       }
       prisma.issuedDocument.update({ where: { id: row.id }, data: { verifyCount: { increment: 1 }, lastVerifiedAt: new Date() } }).catch(() => {});

@@ -860,6 +860,17 @@ export async function verifyDocumentCode(code) {
   }
 }
 
+// The same, by reference no. and the name on the document: for documents issued
+// before verification codes were printed on them.
+export async function verifyDocumentRef(refNo, name) {
+  if (!API) return { ok: false, error: "Backend not configured yet." };
+  try {
+    return await getJsonWhileWaking(`${API}/documents/verify-ref`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ refNo, name }) });
+  } catch (e) {
+    return { ok: false, error: "Couldn't reach the server. Please try again." };
+  }
+}
+
 // Is this PDF byte-for-byte a file Crix issued? Answers { ok, match, document? , message? }.
 export async function verifyDocumentFile(file) {
   if (!API) return { ok: false, error: "Backend not configured yet." };

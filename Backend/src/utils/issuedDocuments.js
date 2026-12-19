@@ -903,6 +903,7 @@ async function issueOne(input, { admin, offerLetterId = null, sendEmail = true }
 async function ensurePlainPdf(id) {
   const row = await prisma.issuedDocument.findUnique({ where: { id } });
   if (!row) return null;
+  if (isOld(row)) return null; // only the original file exists; never redrawn
   if (row.pdfPlain) return Buffer.from(row.pdfPlain);
   const settings = { signature: null, stamp: null };
   const content = row.content
@@ -949,6 +950,74 @@ async function previewPdf(templateInput, sample = {}) {
   return { pdf: await buildPdf(details, settings, { preview: true }) };
 }
 
+// ---------------------------------------------------------------------------
+// Documents issued before this registry (made with the old Word tool), loaded
+// by scripts/importOldDocuments.js. Their reference no. has four digits and no
+// verification code, QR code or email address is printed on them, so they are
+// checked by reference no. + name, or by uploading the PDF. serial 0 marks
+// them: it keeps them out of the new numbering (catchUpCounter).
+const OLD_REF = { offer_letter: /^CRIX\/INT\/\d{4}\/\d{2}\/\d{4}$/, certificate: /^CRIX\/CERT\/\d{4}\/\d{2}\/\d{4}$/ };
+const isOld = (row) => row.serial === 0;
+
+// item: the details as printed; pdf: the file that was handed out, kept as it is.
+// Returns { created } | { existing } | { error }. Without commit nothing is saved.
+async function registerOldDocument(item, pdf, { commit = false } = {}) {
+  if (!OLD_REF[item.type] || !OLD_REF[item.type].test(String(item.refNo || ""))) return { error: "not an old offer letter or certificate number" };
+  if (!Buffer.isBuffer(pdf) || pdf.slice(0, 5).toString("latin1") !== "%PDF-") return { error: "not a PDF" };
+  const d = {
+    type: item.type,
+    refNo: item.refNo,
+    recipientName: normName(item.recipientName),
+    recipientEmail: "",
+    college: normName(item.college),
+    enrollmentNumber: normName(item.enrollmentNumber),
+    domain: normName(item.domain),
+    position: normName(item.position),
+    mode: normName(item.mode),
+    startDate: parseDate(item.startDate),
+    endDate: parseDate(item.endDate),
+    durationLabel: normName(item.durationLabel),
+    issueDate: parseDate(item.issueDate),
+    stipend: "",
+    keyAreas: (item.keyAreas || []).map(normName).join("\n"),
+    signatoryName: normName(item.signatoryName),
+    signatoryTitle: normName(item.signatoryTitle),
+  };
+  const missing = ["recipientName", "domain", "position", "mode", "startDate", "endDate", "durationLabel", "issueDate", "signatoryName", "signatoryTitle"].filter((k) => !d[k]);
+  if (missing.length) return { error: `missing ${missing.join(", ")}` };
+  const pdfSha256 = sha256(pdf);
+  const existing = await prisma.issuedDocument.findFirst({ where: { OR: [{ refNo: d.refNo }, { pdfSha256 }] }, select: { refNo: true, pdfSha256: true } });
+  if (existing) {
+    return existing.refNo === d.refNo && existing.pdfSha256 === pdfSha256
+      ? { existing: true }
+      : { error: `already registered differently (${existing.refNo})` };
+  }
+  if (!commit) return { created: false };
+  // The code isn't on the paper: it only gives the record an address of its own.
+  const details = { ...d, verifyCode: generateVerifyCode() };
+  const contentHash = sha256(canonicalContent(details));
+  await prisma.issuedDocument.create({
+    data: {
+      ...details, serial: 0, templateName: "Issued before the registry",
+      contentHash, pdfSha256, signature: signRecord(contentHash, pdfSha256), pdf,
+      createdAt: d.issueDate, // listed by when it was issued, not loaded
+    },
+    select: { id: true },
+  });
+  return { created: true };
+}
+
+// By reference no. AND the name on the document: numbers run in order, so a
+// number alone would let anyone read out every student. The words of the name
+// may come in any order or case. null for a wrong number and a wrong name alike.
+const nameKey = (s) => normKey(s).split(/[^\p{L}\p{M}\d]+/u).filter(Boolean).sort().join(" ");
+async function findByRefAndName(refNo, name) {
+  const ref = String(refNo || "").toUpperCase().replace(/\s+/g, "");
+  if (!/^CRIX\/(INT|CERT|LOR)\/\d{4}\/\d{2}\/\d{4,9}$/.test(ref) || !nameKey(name)) return null;
+  const row = await prisma.issuedDocument.findUnique({ where: { refNo: ref }, select: ADMIN_SELECT });
+  return row && nameKey(row.recipientName) === nameKey(name) ? row : null;
+}
+
 async function catchUpCounter(type) {
   const [row] = await prisma.$queryRaw`SELECT COALESCE(MAX(serial), 0) AS top FROM issued_documents WHERE type = ${type}`;
   await prisma.$executeRaw`UPDATE counters SET seq = GREATEST(seq, ${Number(row.top) || 0}) WHERE name = ${counterName(type)}`;
@@ -971,6 +1040,7 @@ function adminView(row) {
     type: row.type,
     typeLabel: TYPE_LABELS[row.type],
     refNo: row.refNo,
+    old: isOld(row), // issued before the registry
     verifyCode: displayCode(row.verifyCode),
     verifyUrl: verifyUrl(row.verifyCode),
     recipientName: row.recipientName,
@@ -1016,7 +1086,8 @@ function verifyView(row, { variant = "" } = {}) {
     type: row.type,
     typeLabel: TYPE_LABELS[row.type],
     refNo: row.refNo,
-    verifyCode: displayCode(row.verifyCode),
+    // Not shown for an old document: its paper carries no code to compare with.
+    verifyCode: isOld(row) ? "" : displayCode(row.verifyCode),
     recipientName: row.recipientName,
     college: row.college,
     enrollmentNumber: maskId(row.enrollmentNumber),
@@ -1049,4 +1120,5 @@ module.exports = {
   canonicalContent, sha256, signRecord, recordIntact,
   buildPdf, validateInput, findDuplicate, issueDocument, catchUpCounter,
   adminView, verifyView, fileName, studentFileName, ensurePlainPdf, plainIntact, emailDocument, emailDocuments, KIND_FILE,
+  isOld, registerOldDocument, findByRefAndName,
 };

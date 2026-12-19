@@ -507,3 +507,68 @@ describe("Letters of Recommendation", () => {
     expect(names).toHaveLength(4);
   });
 });
+
+describe("documents issued before the registry", () => {
+  const item = (over = {}) => ({
+    type: "certificate", refNo: "CRIX/CERT/2026/07/9001", recipientName: "Sample Testname", college: "Old College", enrollmentNumber: "990000001234",
+    domain: "Fullstack", position: "Fullstack Intern", mode: "Online (Remote)", startDate: "2026-07-03", endDate: "2026-07-18", durationLabel: "15 Days",
+    issueDate: "2026-07-18", keyAreas: ["React", "Node.js"], signatoryName: "A Person", signatoryTitle: "Director", ...over,
+  });
+  const file = (n) => Buffer.from(`%PDF-1.7 old document ${n}`);
+  const byRef = (refNo, name) => request(app).post("/api/documents/verify-ref").send({ refNo, name });
+  const row = () => prisma.issuedDocument.findUnique({ where: { refNo: "CRIX/CERT/2026/07/9001" } });
+
+  it("is saved only when asked to, once, and never over another document", async () => {
+    expect(await docs.registerOldDocument(item(), file(1))).toEqual({ created: false });
+    expect(await row()).toBeNull();
+    expect(await docs.registerOldDocument(item(), file(1), { commit: true })).toEqual({ created: true });
+    expect(await docs.registerOldDocument(item(), file(1), { commit: true })).toEqual({ existing: true });
+    expect((await docs.registerOldDocument(item(), file(2), { commit: true })).error).toMatch(/registered differently/);
+    expect((await docs.registerOldDocument(item({ refNo: "CRIX/CERT/2026/07/00001" }), file(3), { commit: true })).error).toBeTruthy();
+    expect((await docs.registerOldDocument(item({ refNo: "CRIX/CERT/2026/07/9002", endDate: "" }), file(3), { commit: true })).error).toMatch(/endDate/);
+  });
+
+  it("is verified by reference no. and name, in any order or case — a wrong name tells nothing", async () => {
+    for (const name of ["Sample Testname", "testname  SAMPLE"]) {
+      const ok = await byRef(" crix/cert/2026/07/9001 ", name);
+      expect(ok.status).toBe(200);
+      expect(ok.body.document).toMatchObject({ result: "genuine", refNo: "CRIX/CERT/2026/07/9001", recipientName: "Sample Testname", verifyCode: "", enrollmentNumber: "••••••1234" });
+    }
+    const wrongName = await byRef("CRIX/CERT/2026/07/9001", "Sample");
+    const noSuch = await byRef("CRIX/CERT/2026/07/9998", "Sample Testname");
+    expect(wrongName.status).toBe(404);
+    expect(wrongName.body).toEqual(noSuch.body);
+    expect((await byRef("CRIX/CERT/2026/07/9001", "")).status).toBe(400);
+    expect((await byRef({ a: 1 }, ["x"])).status).toBe(404);
+  });
+
+  it("is recognised as the original file, and caught when its record is edited", async () => {
+    const send = (b) => request(app).post("/api/documents/verify-file").set("Content-Type", "application/pdf").send(b);
+    expect((await send(file(1))).body.document.result).toBe("genuine");
+    expect((await send(file(9))).body.match).toBe(false);
+    await prisma.issuedDocument.update({ where: { refNo: "CRIX/CERT/2026/07/9001" }, data: { college: "Other" } });
+    expect((await byRef("CRIX/CERT/2026/07/9001", "Sample Testname")).body.document.result).toBe("tampered");
+    await prisma.issuedDocument.update({ where: { refNo: "CRIX/CERT/2026/07/9001" }, data: { college: "Old College" } });
+  });
+
+  it("keeps only its original PDF, and stays out of the new numbering", async () => {
+    const { id } = await row();
+    expect((await asAdmin(request(app).get(`/api/admin/documents/${id}/pdf?variant=unsigned`))).status).toBe(409);
+    const zip = await require("jszip").loadAsync((await binary(asAdmin(request(app).post("/api/admin/documents/zip")).send({ ids: [id] }))).body);
+    expect(Object.keys(zip.files).filter((n) => n.endsWith(".pdf"))).toEqual(["With signature and stamp/Certificates/Sample Testname - Certificate - CRIX-CERT-2026-07-9001.pdf"]);
+    expect((await row()).pdfPlain).toBeNull();
+    const seq = async () => (await prisma.counter.findUnique({ where: { name: "document_CERT" } })).seq;
+    const before = await seq();
+    await docs.catchUpCounter("certificate");
+    expect(await seq()).toBe(before);
+  });
+
+  it("can be revoked and restored, also next to another one for the same internship", async () => {
+    await docs.registerOldDocument(item({ refNo: "CRIX/CERT/2026/07/9002", recipientName: "Other Student" }), file(4), { commit: true });
+    for (const refNo of ["CRIX/CERT/2026/07/9001", "CRIX/CERT/2026/07/9002"]) {
+      const { id } = await prisma.issuedDocument.findUnique({ where: { refNo } });
+      await asAdmin(request(app).post(`/api/admin/documents/${id}/revoke`)).send({ reason: "test" });
+      expect((await asAdmin(request(app).post(`/api/admin/documents/${id}/restore`))).status).toBe(200);
+    }
+  });
+});
