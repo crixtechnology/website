@@ -60,54 +60,65 @@ const KINDS = ["offer_letter", "certificate", "lor"];
 const KIND_NAMES = { offer_letter: "offer letter", certificate: "certificate", lor: "Letter of Recommendation" };
 
 const BUILT_IN = {
+  // The built-in wording gives the position and the dates — on purpose no mode,
+  // duration or stipend (an offer letter: no end date either).
+  // The offer letter's terms are a short form of the website's Terms of Service
+  // (Frontend/src/data/content.js, sections 4, 5, 11-15): keep the two in step.
   offer_letter: {
     name: "Built-in offer letter",
-    title: "",
+    title: "OFFER LETTER",
     keyAreas: "",
-    body: `**Dear {name},**
-We are delighted to offer you {an_internship} at CRIX Technology in the domain of **{domain}**, commencing on **{start_date}**. Your application stood out to us, and we are confident that your skills, curiosity, and enthusiasm will make a meaningful contribution to our team.
+    body: `Dear **{name}**,
+We are delighted to inform you that you have been selected for the position of **{position}** at CRIX Technology, starting from **{start_date}**. This offer is extended to **{name}**[college:, a student of **{college}**][enrollment_no: (Enrollment No. **{enrollment_no}**)]. We are confident your skills and enthusiasm will add real value to our team.
 
 ## Internship Details:
-**College:** {college}
-**Enrollment No.:** {enrollment_no}
 **Position:** {position}
-**Duration:** {duration}
 **Start Date:** {start_date}
-**Mode:** {mode}
-**Stipend:** {stipend}
 
 ## Internship Overview:
-This internship gives you the opportunity to work closely with our experienced mentors on real-world projects. You will apply your knowledge to practical, hands-on tasks while building industry-relevant skills and the professional confidence to take into your career.
+This internship lets you work with our mentors on real projects, applying your knowledge to practical tasks, while gaining hands-on, industry-relevant experience.
 
 ## Internship Objectives:
-1. Gain hands-on experience in your assigned domain using relevant tools and frameworks.
+1. Gain hands-on experience in your domain using relevant tools and frameworks.
 2. Work on real projects and tasks under the guidance of our mentors.
-3. Collaborate with the team to strengthen your problem-solving and technical skills.
-4. Attend training sessions and workshops on industry best practices.
+3. Collaborate with the team, and learn problem-solving and professional best practices.
 
 ## Expectations:
-- Participate actively and sincerely in all sessions and assigned tasks.
-- Adhere to the program guidelines, schedules, and code of conduct.
-- Maintain professionalism, discipline, and a willingness to learn.
+- Participate actively in all sessions and assigned tasks.
+- Follow program guidelines, schedules, and code of conduct.
+- Maintain professionalism and a willingness to learn.
 
 ## What You Will Gain:
-This internship offers significant professional value - hands-on experience, exposure to live projects, mentorship from practitioners in your assigned domain, and a Certificate of Completion awarded upon successful completion of the program.
+- Practical experience on real projects that you can add to your portfolio.
+- Regular guidance and feedback from experienced mentors.
+- Teamwork, communication and professional skills that prepare you for your career.
+- A Certificate of Completion and a Letter of Recommendation on successful completion of the program.
+
+## Terms & Conditions:
+1. **Conduct:** Be disciplined, punctual and respectful. Harassment, discrimination, cheating or disruptive behaviour may lead to a warning, suspension or termination of the internship.
+2. **Original work:** Complete your tasks honestly and on time, and submit only your own work. Plagiarism results in disqualification.
+3. **Confidentiality:** Do not share task materials, login details or access links with others, and do not record or distribute sessions or materials without written permission.
+4. **Certificate:** The Certificate of Completion and Letter of Recommendation are issued only on satisfactory completion of all assigned tasks.
+5. **Your work:** Projects you create on your own remain yours. CRIX Technology may display them for promotional and educational purposes, unless you opt out in writing.
+6. **Employment:** This internship does not guarantee a job or any employment outcome.
+7. **This letter:** It may be revoked if it was issued by mistake or these terms are broken. Altering or forging it is prohibited.
+8. **Privacy:** Your personal data is handled under our Privacy Policy and the Digital Personal Data Protection Act, 2023.
+
+By accepting this offer, you agree to these terms and to our full Terms of Service (www.crixtechnology.com/terms-of-service) and Privacy Policy (www.crixtechnology.com/privacy-policy).
 
 ## Confirmation of Acceptance:
 To confirm your acceptance, please reply with a signed soft copy of this letter **within 7 days of receipt**, along with proof of enrolment in an educational institution (if applicable).
 
-We look forward to welcoming you to our team. For any questions, contact us at {company_email}.`,
+We look forward to welcoming you to our team and wish you a successful learning journey with us. For any questions, contact us at {company_email}. Thank you for considering this opportunity at CRIX Technology.`,
   },
   certificate: {
     name: "Built-in certificate",
     title: "CERTIFICATE OF COMPLETION",
     keyAreas: DEFAULT_KEY_AREAS.join("\n"),
-    body: `> This is to certify that **{name}**[college:, a student of **{college}**][enrollment_no:, bearing Enrollment No. **{enrollment_no}**], has successfully completed {a_duration} {mode_word} internship at CRIX Technology in the domain of **{domain}**, from **{start_date}** to **{end_date}**.
+    body: `> This is to certify that **{name}**[college:, a student of **{college}**][enrollment_no:, bearing Enrollment No. **{enrollment_no}**], has successfully completed an internship as **{position}** at CRIX Technology, from **{start_date}** to **{end_date}**.
 
 ## Internship Details:
 **Position:** {position}
-**Duration:** {duration}
-**Mode:** {mode}
 **Period:** {start_date} to {end_date}
 
 ## Key Areas Covered:
@@ -123,7 +134,7 @@ We congratulate them on this achievement and wish them continued success in thei
     keyAreas: DEFAULT_KEY_AREAS.join("\n"),
     body: `**To Whom It May Concern,**
 
-It is my pleasure to recommend **{name}**[college:, a student of **{college}**], who completed {a_duration} {mode_word} internship at CRIX Technology as a **{position}**, from **{start_date}** to **{end_date}**.
+It is my pleasure to recommend **{name}**[college:, a student of **{college}**], who completed an internship as **{position}** at CRIX Technology, from **{start_date}** to **{end_date}**.
 
 During the internship, {name} worked on real-world projects in **{domain}** under the guidance of our mentors, and consistently delivered work of a good standard.
 
@@ -186,7 +197,7 @@ function validateTemplate(input = {}, { requireName = true } = {}) {
   if (type === "offer_letter" && /\{key_areas\}/i.test(body)) return { error: "{key_areas} is for certificates and Letters of Recommendation only." };
   if (type === "offer_letter" && /\bend_date\b/i.test(body)) return { error: "An offer letter has no end date: take {end_date} out of the text." };
   const titled = type !== "offer_letter";
-  return { value: { type, name, title: titled ? title : "", domains: domainsText, body, keyAreas: titled ? keyAreas : "", isDefault: input.isDefault === true } };
+  return { value: { type, name, title: titled ? title : BUILT_IN.offer_letter.title, domains: domainsText, body, keyAreas: titled ? keyAreas : "", isDefault: input.isDefault === true } };
 }
 
 // ---------------------------------------------------------------------------

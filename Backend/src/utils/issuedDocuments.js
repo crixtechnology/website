@@ -1126,6 +1126,10 @@ function adminView(row) {
 const maskId = (s) => (!s ? "" : s.length <= 4 ? "••••" : `${"•".repeat(Math.min(6, s.length - 4))}${s.slice(-4)}`);
 // variant "unsigned": the PDF checked was the copy without signature and stamp.
 function verifyView(row, { variant = "" } = {}) {
+  // The wording need not print the mode and duration; the reader compares this
+  // with the paper, so only show them when the paper has them.
+  const body = row.content ? JSON.parse(row.content).body.toLowerCase() : null;
+  const printed = (...forms) => body === null || forms.some((f) => f && body.includes(f.toLowerCase()));
   const intact = variant === "unsigned" ? plainIntact(row) : recordIntact(row);
   return {
     result: !intact ? "tampered" : row.status === "revoked" ? "revoked" : "genuine",
@@ -1139,10 +1143,10 @@ function verifyView(row, { variant = "" } = {}) {
     enrollmentNumber: maskId(row.enrollmentNumber),
     domain: row.domain,
     position: row.position,
-    mode: row.mode,
+    mode: printed(row.mode, modeWord(row.mode)) ? row.mode : "",
     startDate: isoDate(row.startDate),
     endDate: isoDate(row.endDate),
-    durationLabel: row.durationLabel,
+    durationLabel: printed(row.durationLabel, durationAdjective(row.durationLabel)) ? row.durationLabel : "",
     issueDate: isoDate(row.issueDate),
     signatoryName: row.signatoryName,
     signatoryTitle: row.signatoryTitle,
