@@ -457,7 +457,7 @@ function IssueForm({ modes, templates, onIssued, onError }) {
         {!isOffer && <Field label="End date *"><input required type="date" value={form.endDate} onChange={set("endDate")} /></Field>}
         <Field label="Duration"><input maxLength={40} value={form.durationLabel} onChange={set("durationLabel")} placeholder={isOffer ? "e.g. 3 Months (optional)" : "Worked out from the dates"} /></Field>
         <Field label="Issue date"><input type="date" value={form.issueDate} onChange={set("issueDate")} /></Field>
-        {isOffer && <Field label="Stipend"><input maxLength={80} value={form.stipend} onChange={set("stipend")} placeholder="Empty = unpaid" /></Field>}
+        {isOffer && <Field label="Stipend"><input maxLength={80} value={form.stipend} onChange={set("stipend")} placeholder="Empty = not mentioned" /></Field>}
       </div>
       {!isOffer && (
         <Field label="Key areas covered (one per line)" hint="Leave empty to use the template's key areas.">
