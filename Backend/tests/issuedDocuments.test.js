@@ -587,7 +587,6 @@ describe("offer letters have no end date", () => {
     expect(res.status).toBe(201);
     expect(res.body.document).toMatchObject({ endDate: "", durationLabel: "", intact: true });
     const body = await bodyOf(res.body.document._id);
-    expect(body).toContain("We are delighted to offer you an online internship at CRIX Technology in the domain of **Open Ended**, commencing on **15 December 2026**. Your application");
     expect(body).toContain("**Start Date:** 15 December 2026");
     expect(body).not.toMatch(/2027|concluding|Period:|Duration:/);
     const seen = (await request(app).get(`/api/documents/verify/${res.body.document.verifyCode}`)).body.document;
@@ -595,20 +594,40 @@ describe("offer letters have no end date", () => {
     expect(mailer.sendIssuedDocumentEmail.mock.calls.pop()[0].docs[0].period).toBe("From 15 December 2026");
   });
 
-  it("gives the duration when the admin enters one", async () => {
-    const res = await issue(open({ recipientEmail: "open2@example.com", recipientName: "Open Two", durationLabel: "3 Months", mode: "Hybrid" }));
-    const body = await bodyOf(res.body.document._id);
-    expect(body).toContain("offer you a 3-month hybrid internship at");
-    expect(body).toContain("**Duration:** 3 Months");
+  it("says who was selected for which position and from when — no mode, duration or pay, even when entered", async () => {
+    const res = await issue(open({ recipientEmail: "open2@example.com", recipientName: "Open Two", position: "AI/ML Intern", durationLabel: "3 Months", mode: "Hybrid", stipend: "INR 5,000 per month" }));
+    const { title, body } = JSON.parse((await prisma.issuedDocument.findUnique({ where: { id: res.body.document._id } })).content);
+    expect(title).toBe("OFFER LETTER");
+    expect(body).toContain("you have been selected for the position of **AI/ML Intern** at CRIX Technology, starting from **15 December 2026**. This offer is extended to **Open Two**, a student of **ABC Institute** (Enrollment No. **220090107001**). We");
+    expect(body).not.toMatch(/month|hybrid|online|remote|duration|mode:|paid|stipend|compensation|5,000/i);
+    expect(body).toContain("## Terms & Conditions:");
+    expect(body).toContain("www.crixtechnology.com/terms-of-service");
+    // The reader compares the verify page with the paper: it must not show more.
+    const seen = async (d) => (await request(app).get(`/api/documents/verify/${d.verifyCode}`)).body.document;
+    expect(await seen(res.body.document)).toMatchObject({ result: "genuine", position: "AI/ML Intern", mode: "", durationLabel: "" });
+    // A letter whose wording has them (an earlier one, or the admin's own) still shows them.
+    await asAdmin(request(app).post("/api/admin/documents/templates")).send({ type: "offer_letter", name: "With details", domains: "Detailed", body: "Dear {name}, {an_internship}." });
+    const full = await issue(open({ recipientEmail: "open8@example.com", recipientName: "Open Eight", domain: "Detailed", durationLabel: "3 Months", mode: "Hybrid" }));
+    expect(await seen(full.body.document)).toMatchObject({ result: "genuine", mode: "Hybrid", durationLabel: "3 Months" });
   });
 
-  it("says nothing about paid, unpaid or a stipend, unless a stipend is entered", async () => {
-    const without = await bodyOf((await issue(open({ recipientEmail: "open7@example.com", recipientName: "Open Seven" }))).body.document._id);
-    expect(without).toContain("## What You Will Gain:");
-    expect(without).not.toMatch(/paid|stipend|compensation/i);
-    const given = await bodyOf((await issue(open({ recipientEmail: "open8@example.com", recipientName: "Open Eight", stipend: "INR 5,000 per month" }))).body.document._id);
-    expect(given).toContain("**Stipend:** INR 5,000 per month");
-    expect(given).not.toMatch(/paid/i);
+  it("without a college or enrollment number the sentence still reads right", async () => {
+    const res = await issue(open({ recipientEmail: "open7@example.com", recipientName: "Open Seven", college: "", enrollmentNumber: "" }));
+    expect(await bodyOf(res.body.document._id)).toContain("This offer is extended to **Open Seven**. We are confident");
+  });
+
+  it("certificates and LORs give the position and dates, also without mode or duration", async () => {
+    const res = await issue(open({ type: "certificate", recipientEmail: "open9@example.com", recipientName: "Open Nine", position: "AI/ML Intern", mode: "Hybrid" }));
+    const cert = await bodyOf(res.body.document._id);
+    expect(cert).toContain("has successfully completed an internship as **AI/ML Intern** at CRIX Technology, from **15 December 2026** to **14 March 2027**.");
+    expect(cert).toContain("**Period:** 15 December 2026 to 14 March 2027");
+    const lor = await bodyOf(res.body.lor._id);
+    expect(lor).toContain("who completed an internship as **AI/ML Intern** at CRIX Technology, from **15 December 2026** to **14 March 2027**.");
+    for (const body of [cert, lor]) expect(body).not.toMatch(/month|hybrid|online|duration|mode:/i);
+    for (const d of [res.body.document, res.body.lor]) {
+      const seen = (await request(app).get(`/api/documents/verify/${d.verifyCode}`)).body.document;
+      expect(seen).toMatchObject({ result: "genuine", mode: "", durationLabel: "", endDate: "2027-03-14" });
+    }
   });
 
   it("certificates and LORs still need one, also when made from an offer letter", async () => {

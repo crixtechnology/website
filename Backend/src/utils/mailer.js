@@ -543,7 +543,7 @@ async function sendIssuedDocumentEmail({ docs, files, verifyPageUrl }) {
       paragraph(`Anyone — a college or an employer — can check that ${several ? "each one" : "it"} is genuine by scanning the QR code on it, or on our Verify page with the verification code.`) +
       button(several ? "Verify a document" : `Verify this ${list}`, verifyLink) +
       noteBox(`Keep the attached PDF${several ? "s" : ""} exactly as ${several ? "they are" : "it is"}. ${several ? "They are" : "It is"} locked against editing, and a changed copy no longer matches our record.`) +
-      (offer ? paragraph("To accept, reply to this email with a signed copy of the letter within 7 days, as the letter explains.") : "") +
+      (offer ? paragraph("To accept, reply to this email with a signed copy of the letter within 7 days.") : "") +
       paragraph("If any detail is wrong, reply to this email and we'll issue a corrected one.", `font-size:13px;color:${BRAND.muted}`),
   });
   const text =
@@ -556,7 +556,7 @@ async function sendIssuedDocumentEmail({ docs, files, verifyPageUrl }) {
     `\nIssued on: ${first.issueDate}\n\n` +
     `Anyone can check ${several ? "each one" : "it"} is genuine by scanning its QR code, or at ${verifyLink}\n` +
     `Keep the attached PDF${several ? "s" : ""} exactly as ${several ? "they are" : "it is"}: a changed copy no longer matches our record.\n` +
-    (offer ? "To accept, reply with a signed copy of the letter within 7 days, as the letter explains.\n" : "") +
+    (offer ? "To accept, reply with a signed copy of the letter within 7 days.\n" : "") +
     `If any detail is wrong, reply to this email and we'll issue a corrected one.` + TEXT_SIGNOFF;
   const subject = offer
     ? `Your offer letter from Crix Technology — ${first.refNo}`

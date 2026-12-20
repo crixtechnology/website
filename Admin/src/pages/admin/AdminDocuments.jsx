@@ -450,14 +450,14 @@ function IssueForm({ modes, templates, onIssued, onError }) {
         <Field label="Enrollment no."><input maxLength={60} value={form.enrollmentNumber} onChange={set("enrollmentNumber")} /></Field>
         <Field label="Domain *"><input required maxLength={120} value={form.domain} onChange={set("domain")} placeholder="e.g. Web Development" /></Field>
         <Field label="Position"><input maxLength={150} value={form.position} onChange={set("position")} placeholder={form.domain ? `${form.domain} Intern` : "Domain + Intern"} /></Field>
-        <Field label="Mode">
+        <Field label="Mode" hint="Printed only by a template of yours that uses it.">
           <select value={form.mode} onChange={set("mode")}>{modes.map((m) => <option key={m}>{m}</option>)}</select>
         </Field>
         <Field label="Start date *"><input required type="date" value={form.startDate} onChange={set("startDate")} /></Field>
         {!isOffer && <Field label="End date *"><input required type="date" value={form.endDate} onChange={set("endDate")} /></Field>}
-        <Field label="Duration"><input maxLength={40} value={form.durationLabel} onChange={set("durationLabel")} placeholder={isOffer ? "e.g. 3 Months (optional)" : "Worked out from the dates"} /></Field>
+        <Field label="Duration" hint="Printed only by a template of yours that uses it."><input maxLength={40} value={form.durationLabel} onChange={set("durationLabel")} placeholder={isOffer ? "e.g. 3 Months (optional)" : "Worked out from the dates"} /></Field>
         <Field label="Issue date"><input type="date" value={form.issueDate} onChange={set("issueDate")} /></Field>
-        {isOffer && <Field label="Stipend"><input maxLength={80} value={form.stipend} onChange={set("stipend")} placeholder="Empty = not mentioned" /></Field>}
+        {isOffer && <Field label="Stipend" hint="Printed only by a template of yours that uses it."><input maxLength={80} value={form.stipend} onChange={set("stipend")} placeholder="Empty = not mentioned" /></Field>}
       </div>
       {!isOffer && (
         <Field label="Key areas covered (one per line)" hint="Leave empty to use the template's key areas.">
@@ -553,7 +553,7 @@ function BulkIssue({ modes, templates, onDone, onError, onZip }) {
     <div className="admin-form">
       <h3 style={{ margin: "0 0 10px" }}>Issue from Excel</h3>
       <p className="form-note" style={{ margin: "0 0 12px" }}>
-        Columns: <b>Name, Email, Domain, Start Date</b> and, for certificates and LORs, <b>End Date</b> (needed); College, Enrollment No., Position, Duration, Mode, Stipend, Key Areas (optional).
+        Columns: <b>Name, Email, Domain, Start Date</b> and, for certificates and LORs, <b>End Date</b> (needed); College, Enrollment No., Position, Duration, Mode, Stipend, Key Areas (optional). The standard wording doesn't print Mode, Duration or Stipend.
         Dates as Excel dates or DD/MM/YYYY. The file is checked first; nothing is issued until you confirm. Rows already issued are skipped, so the same file can be uploaded again.
       </p>
       <div className="admin-form-grid">
