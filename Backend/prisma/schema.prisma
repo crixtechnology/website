@@ -1044,7 +1044,8 @@ model IssuedDocument {
   position         String               @db.VarChar(150)
   mode             String               @db.VarChar(40)
   startDate        DateTime             @db.Date
-  endDate          DateTime             @db.Date
+  // Offer letters have none (only those issued before 20 Dec 2026 do).
+  endDate          DateTime?            @db.Date
   durationLabel    String               @db.VarChar(40)
   issueDate        DateTime             @db.Date
   // Offer letters: empty = unpaid; otherwise the stipend as printed.

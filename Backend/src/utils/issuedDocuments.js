@@ -451,6 +451,13 @@ function letterhead(w) {
   w.y = 60;
 }
 
+// The largest size an uploaded image can have inside a box without being stretched.
+function fitImage(doc, image, boxW, boxH) {
+  const { width, height } = doc.getImageProperties(image.data);
+  const scale = Math.min(boxW / width, boxH / height);
+  return { w: width * scale, h: height * scale };
+}
+
 // Kept whole: "Sincerely", signature, stamp, name, title, company.
 const SIGNATURE_H = 44;
 function signatureBlock(w, details) {
@@ -461,8 +468,14 @@ function signatureBlock(w, details) {
   d.text("Sincerely,", M, w.y);
   const top = w.y + 2;
   const { signature, stamp } = w.assets;
-  if (signature) d.addImage(signature.data, signature.format, M, top, 38, 14.4, "signature", "FAST");
-  if (stamp) d.addImage(stamp.data, stamp.format, M + 56, top - 3, 26, 26, "stamp", "FAST");
+  if (signature) {
+    const s = fitImage(d, signature, 38, 14.4);
+    d.addImage(signature.data, signature.format, M, top + 14.4 - s.h, s.w, s.h, "signature", "FAST"); // stands on the line
+  }
+  if (stamp) {
+    const s = fitImage(d, stamp, 26, 26);
+    d.addImage(stamp.data, stamp.format, M + 56 + (26 - s.w) / 2, top - 3 + (26 - s.h) / 2, s.w, s.h, "stamp", "FAST");
+  }
   w.y = top + 18;
   d.setDrawColor(...C.muted);
   d.setLineWidth(0.2);
@@ -529,6 +542,22 @@ function parseBody(body) {
   return blocks;
 }
 
+// How much must fit on the page for the block after a heading to start there:
+// all of a short one (rich() and the lists never split those), two lines of a
+// longer paragraph, and the signature when it is the last. Otherwise the
+// heading would be left alone at the foot of the page.
+function startHeight(w, blocks, from) {
+  const at = blocks.findIndex((b, i) => i >= from && b.kind !== "gap");
+  if (at < 0) return 0;
+  const b = blocks[at];
+  const item = b.kind === "bullet" || b.kind === "num";
+  const size = b.kind === "lead" ? S.lead : S.body;
+  const full = w.measure(toSegments(b.text), { size, width: item ? W - 9 : W });
+  const last = at === blocks.length - 1;
+  const need = item || last || full <= 3.01 * w.lineH(size) ? full : 2 * w.lineH(size);
+  return need + S.gap + (last ? SIGNATURE_H : 0);
+}
+
 function renderBody(w, body) {
   const blocks = parseBody(body);
   const lastText = blocks.length - 1;
@@ -539,7 +568,7 @@ function renderBody(w, body) {
     if (b.kind === "gap") { w.y += S.gap; return; }
     if (b.kind === "heading") {
       if (prev && prev.kind !== "gap") w.y += S.gap * 0.5;
-      w.heading(b.text.replace(/\*\*/g, ""));
+      w.heading(b.text.replace(/\*\*/g, ""), { keep: startHeight(w, blocks, i + 1) });
       return;
     }
     if (b.kind === "lead") { w.rich(toSegments(b.text), { size: S.lead, gap: 0.8, keepWith }); return; }
@@ -689,14 +718,17 @@ function validateInput(input = {}) {
   else if (!/[A-Za-z]/.test(v.recipientName)) errors.push("Name doesn't look like a name.");
   if (!v.recipientEmail) errors.push("Email is missing.");
   else if (!EMAIL_RE.test(v.recipientEmail)) errors.push("Email isn't valid.");
+  // Excel turns a long number into 2.3022E+11 and loses its last digits for good.
+  if (/^\d(\.\d+)?E\+?\d+$/i.test(v.enrollmentNumber)) errors.push(`Enrollment no. was shortened by Excel to ${v.enrollmentNumber}: format that column as Text and type the number again.`);
   if (!v.domain) errors.push("Domain is missing.");
   if (!v.position && v.domain) v.position = `${v.domain} Intern`;
   if (!MODES.includes(v.mode)) errors.push(`Mode must be one of: ${MODES.join(", ")}.`);
   v.startDate = parseDate(input.startDate);
-  v.endDate = parseDate(input.endDate);
+  // An offer letter has no end date; one in an Excel sheet is ignored.
+  v.endDate = type === "offer_letter" ? null : parseDate(input.endDate);
   v.issueDate = input.issueDate ? parseDate(input.issueDate) : todayIst();
   if (!v.startDate) errors.push("Start date is missing or not a date.");
-  if (!v.endDate) errors.push("End date is missing or not a date.");
+  if (!v.endDate && type !== "offer_letter") errors.push("End date is missing or not a date.");
   if (input.issueDate && !v.issueDate) errors.push("Issue date is not a date.");
   if (v.startDate && v.endDate && v.endDate < v.startDate) errors.push("End date is before the start date.");
   v.durationLabel = normName(input.durationLabel) || suggestDuration(v.startDate, v.endDate);
@@ -726,6 +758,8 @@ async function findDuplicate(v, db = prisma) {
 // The {placeholder} values of utils/documentTemplates.js for one document.
 function placeholderValues(v) {
   const adj = durationAdjective(v.durationLabel);
+  const aDuration = adj ? `${/^[aeiou8]|^11-|^18-/i.test(adj) ? "an" : "a"} ${adj}` : "";
+  const mode = modeWord(v.mode);
   return {
     name: normName(v.recipientName),
     college: v.college || "",
@@ -735,7 +769,8 @@ function placeholderValues(v) {
     mode: v.mode,
     mode_word: modeWord(v.mode),
     duration: v.durationLabel,
-    a_duration: `${/^[aeiou8]|^11-|^18-/i.test(adj) ? "an" : "a"} ${adj}`,
+    a_duration: aDuration,
+    an_internship: `${aDuration || (/^[aeiou]/.test(mode) ? "an" : "a")} ${mode} internship`,
     start_date: fmtDate(v.startDate),
     end_date: fmtDate(v.endDate),
     issue_date: fmtDate(v.issueDate),
@@ -767,7 +802,7 @@ async function emailDocuments(ids) {
         verifyUrl: verifyUrl(row.verifyCode),
         domain: row.domain,
         position: row.position,
-        period: `${fmtDate(row.startDate)} to ${fmtDate(row.endDate)}`,
+        period: row.endDate ? `${fmtDate(row.startDate)} to ${fmtDate(row.endDate)}` : `From ${fmtDate(row.startDate)}`,
         issueDate: fmtDate(row.issueDate),
       })),
       verifyPageUrl: `${siteUrl()}/verify`,
@@ -823,7 +858,17 @@ async function issueOne(input, { admin, offerLetterId = null, sendEmail = true }
     const certTpl = (await templates.pickTemplate("certificate", v.domain, "")).template;
     if (certTpl && certTpl.id && certTpl.keyAreas) keyAreas = certTpl.keyAreas;
   }
-  const filled = templates.fillTemplate(picked.template, placeholderValues(v), keyAreas);
+  // An offer letter's duration is optional: refuse rather than silently lose a
+  // sentence of the admin's own wording that needs it.
+  const lost = [];
+  const filled = templates.fillTemplate(picked.template, placeholderValues(v), keyAreas,
+    (line, names) => { if (names.some((n) => n === "duration" || n === "a_duration")) lost.push(line.trim()); });
+  if (lost.length) {
+    return {
+      status: 400,
+      error: `The template "${picked.template.name}" needs a duration in: "${lost[0].slice(0, 90)}…". Enter the duration, or put that part of the template in [duration: …] so it can be left out.`,
+    };
+  }
   const settings = await getDocumentSettings();
   const user = await prisma.user.findUnique({ where: { email: v.recipientEmail }, select: { id: true } });
   const name = counterName(v.type);
@@ -934,6 +979,7 @@ async function previewPdf(templateInput, sample = {}) {
     domain: "Web Development",
     startDate: "2027-01-01",
     endDate: "2027-03-31",
+    durationLabel: "3 Months",
     stipend: "",
     ...Object.fromEntries(Object.entries(sample || {}).filter(([, x]) => typeof x === "string")),
   });
@@ -1121,4 +1167,5 @@ module.exports = {
   buildPdf, validateInput, findDuplicate, issueDocument, catchUpCounter,
   adminView, verifyView, fileName, studentFileName, ensurePlainPdf, plainIntact, emailDocument, emailDocuments, KIND_FILE,
   isOld, registerOldDocument, findByRefAndName,
+  _test: { Writer, fitImage },
 };

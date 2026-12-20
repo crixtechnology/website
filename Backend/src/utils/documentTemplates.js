@@ -38,9 +38,10 @@ const PLACEHOLDERS = {
   mode: "Online (Remote) / Offline (On-site) / Hybrid",
   mode_word: "online / on-site / hybrid",
   duration: "e.g. 3 Months, 15 Days",
-  a_duration: "e.g. a 3-month, an 8-week",
+  a_duration: "e.g. a 3-month, an 8-week (empty without a duration)",
+  an_internship: "e.g. a 3-month online internship, or an online internship without a duration",
   start_date: "e.g. 15 December 2026",
-  end_date: "e.g. 14 March 2027",
+  end_date: "Certificates and LORs only, e.g. 14 March 2027",
   issue_date: "The document's date",
   stipend: "Offer letters: the stipend, empty if unpaid",
   key_areas: "Certificates and LORs, alone on a line: the key areas as bullets",
@@ -64,14 +65,14 @@ const BUILT_IN = {
     title: "",
     keyAreas: "",
     body: `**Dear {name},**
-We are delighted to offer you {a_duration} {mode_word} internship at CRIX Technology in the domain of **{domain}**, commencing on **{start_date}** and concluding on **{end_date}**. Your application stood out to us, and we are confident that your skills, curiosity, and enthusiasm will make a meaningful contribution to our team.
+We are delighted to offer you {an_internship} at CRIX Technology in the domain of **{domain}**, commencing on **{start_date}**. Your application stood out to us, and we are confident that your skills, curiosity, and enthusiasm will make a meaningful contribution to our team.
 
 ## Internship Details:
 **College:** {college}
 **Enrollment No.:** {enrollment_no}
 **Position:** {position}
 **Duration:** {duration}
-**Period:** {start_date} to {end_date}
+**Start Date:** {start_date}
 **Mode:** {mode}
 
 ## Internship Overview:
@@ -183,6 +184,7 @@ function validateTemplate(input = {}, { requireName = true } = {}) {
     return { error: `Unknown name${unknown.size === 1 ? "" : "s"}: ${[...unknown].map((n) => `{${n}}`).join(", ")}. Use one of: ${NAMES.map((n) => `{${n}}`).join(", ")}.` };
   }
   if (type === "offer_letter" && /\{key_areas\}/i.test(body)) return { error: "{key_areas} is for certificates and Letters of Recommendation only." };
+  if (type === "offer_letter" && /\bend_date\b/i.test(body)) return { error: "An offer letter has no end date: take {end_date} out of the text." };
   const titled = type !== "offer_letter";
   return { value: { type, name, title: titled ? title : "", domains: domainsText, body, keyAreas: titled ? keyAreas : "", isDefault: input.isDefault === true } };
 }
@@ -192,7 +194,9 @@ function validateTemplate(input = {}, { requireName = true } = {}) {
 // `values`: the placeholder values for this document (all strings; "" = not given).
 const clean = (v) => String(v == null ? "" : v).replace(/\*\*/g, "").replace(/[\r\n]+/g, " ").trim();
 
-function fillTemplate(template, values, docKeyAreas = "") {
+// onLost(line, names): told about a line left out because those details are
+// empty — except a "**Label:** {detail}" line, which is meant to go with them.
+function fillTemplate(template, values, docKeyAreas = "", onLost = null) {
   const val = (n) => clean(values[n.toLowerCase()]);
   const truthy = (n) => !!val(n);
   const out = [];
@@ -210,13 +214,17 @@ function fillTemplate(template, values, docKeyAreas = "") {
       for (const item of items) out.push(`- ${clean(item)}`);
       continue;
     }
-    let missing = false;
+    const missing = [];
+    const before = line;
     line = line.replace(PLACEHOLDER, (m, n) => {
       const v = val(n);
-      if (!v) missing = true;
+      if (!v) missing.push(n.toLowerCase());
       return v;
     });
-    if (missing) continue;
+    if (missing.length) {
+      if (onLost && !/^\s*\*\*[^*]+:\*\*/.test(before)) onLost(before, missing);
+      continue;
+    }
     out.push(line);
   }
   // No runs of empty lines, none at either end.
