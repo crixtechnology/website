@@ -578,6 +578,7 @@ describe("documents issued before the registry", () => {
 });
 
 describe("offer letters have no end date", () => {
+  beforeAll(() => prisma.documentTemplate.deleteMany()); // the built-in wording, not a template left by a test above
   const open = (over = {}) => offer({ domain: "Open Ended", ...over }); // offer() sends an end date: it must be ignored
   const bodyOf = async (id) => JSON.parse((await prisma.issuedDocument.findUnique({ where: { id } })).content).body;
 
