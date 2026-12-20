@@ -43,7 +43,7 @@ const PLACEHOLDERS = {
   start_date: "e.g. 15 December 2026",
   end_date: "Certificates and LORs only, e.g. 14 March 2027",
   issue_date: "The document's date",
-  stipend: "Offer letters: the stipend, empty if unpaid",
+  stipend: "Offer letters: the stipend, if one was entered",
   key_areas: "Certificates and LORs, alone on a line: the key areas as bullets",
   company_email: COMPANY.email,
 };
@@ -74,6 +74,7 @@ We are delighted to offer you {an_internship} at CRIX Technology in the domain o
 **Duration:** {duration}
 **Start Date:** {start_date}
 **Mode:** {mode}
+**Stipend:** {stipend}
 
 ## Internship Overview:
 This internship gives you the opportunity to work closely with our experienced mentors on real-world projects. You will apply your knowledge to practical, hands-on tasks while building industry-relevant skills and the professional confidence to take into your career.
@@ -89,9 +90,8 @@ This internship gives you the opportunity to work closely with our experienced m
 - Adhere to the program guidelines, schedules, and code of conduct.
 - Maintain professionalism, discipline, and a willingness to learn.
 
-## Compensation:
-[stipend] This internship carries a stipend of **{stipend}**, paid as per company policy. It also offers hands-on experience, exposure to live projects, mentorship from practitioners in your assigned domain, and a Certificate of Completion awarded upon successful completion of the program.
-[no stipend] While this internship is unpaid, it offers significant professional value - hands-on experience, exposure to live projects, mentorship from practitioners in your assigned domain, and a Certificate of Completion awarded upon successful completion of the program.
+## What You Will Gain:
+This internship offers significant professional value - hands-on experience, exposure to live projects, mentorship from practitioners in your assigned domain, and a Certificate of Completion awarded upon successful completion of the program.
 
 ## Confirmation of Acceptance:
 To confirm your acceptance, please reply with a signed soft copy of this letter **within 7 days of receipt**, along with proof of enrolment in an educational institution (if applicable).

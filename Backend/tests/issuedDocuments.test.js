@@ -602,6 +602,15 @@ describe("offer letters have no end date", () => {
     expect(body).toContain("**Duration:** 3 Months");
   });
 
+  it("says nothing about paid, unpaid or a stipend, unless a stipend is entered", async () => {
+    const without = await bodyOf((await issue(open({ recipientEmail: "open7@example.com", recipientName: "Open Seven" }))).body.document._id);
+    expect(without).toContain("## What You Will Gain:");
+    expect(without).not.toMatch(/paid|stipend|compensation/i);
+    const given = await bodyOf((await issue(open({ recipientEmail: "open8@example.com", recipientName: "Open Eight", stipend: "INR 5,000 per month" }))).body.document._id);
+    expect(given).toContain("**Stipend:** INR 5,000 per month");
+    expect(given).not.toMatch(/paid/i);
+  });
+
   it("certificates and LORs still need one, also when made from an offer letter", async () => {
     for (const type of ["certificate", "lor"]) expect((await issue(open({ recipientEmail: "open4@example.com", type, endDate: "" }))).body.error).toMatch(/End date/);
     const o = (await issue(open({ recipientEmail: "open5@example.com", recipientName: "Open Five" }))).body.document;
