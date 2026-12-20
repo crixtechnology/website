@@ -28,7 +28,7 @@ const BLANK = {
 const BATCH_ROWS = 10;
 const TEMPLATE = [
   "Name,Email,College,Enrollment No.,Domain,Start Date,End Date,Duration,Position,Stipend,Key Areas",
-  "Riya Sharma,riya.sharma@example.com,ABC Institute of Technology,220090107001,Web Development,15/12/2026,14/03/2027,,,,",
+  "Riya Sharma,riya.sharma@example.com,ABC Institute of Technology,220090107001,Web Development,15/12/2026,14/03/2027,3 Months,,,",
   "Aman Verma,aman.verma@example.com,XYZ College,220090107002,Data Science,15/12/2026,29/12/2026,15 Days,,,",
 ].join("\r\n");
 
@@ -55,6 +55,9 @@ function saveBlob(blob, name) {
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1500);
 }
+
+// "15 Dec 2026 – 14 Mar 2027 (3 Months)", or "from 15 Dec 2026" for an offer letter, which has no end date.
+const period = (d) => `${d.endDate ? `${fmt(d.startDate)} – ${fmt(d.endDate)}` : `from ${fmt(d.startDate)}`}${d.durationLabel ? ` (${d.durationLabel})` : ""}`;
 
 const readAsDataUrl = (file) => new Promise((resolve, reject) => {
   const r = new FileReader();
@@ -260,7 +263,7 @@ function DocumentRow({ doc, checked, hasCertificate, hasLor, templates, onCheck,
   const [open, setOpen] = useState(""); // "" | "certificate" | "lor" | "revoke"
   const [busy, setBusy] = useState(false);
   // Issue date: the internship's end date once it has passed, otherwise today.
-  const [cert, setCert] = useState({ templateId: "", withLor: true, lorTemplateId: "", sendEmail: true, keyAreas: "", issueDate: doc.endDate < todayIso() ? doc.endDate : todayIso(), endDate: doc.endDate });
+  const [cert, setCert] = useState({ templateId: "", withLor: true, lorTemplateId: "", sendEmail: true, keyAreas: "", issueDate: doc.endDate && doc.endDate < todayIso() ? doc.endDate : todayIso(), endDate: doc.endDate });
   const [reason, setReason] = useState("");
   const [copied, setCopied] = useState(false);
 
@@ -318,7 +321,7 @@ function DocumentRow({ doc, checked, hasCertificate, hasLor, templates, onCheck,
         </b>
         <span className="admin-row-meta">{doc.refNo} · {doc.old ? "issued before the registry — verified by ref no. + name, or the PDF" : `code ${doc.verifyCode} · ${doc.recipientEmail}${doc.hasAccount ? "" : " (no account)"}`}</span>
         <span className="admin-row-meta">
-          {doc.domain} · {fmt(doc.startDate)} – {fmt(doc.endDate)} ({doc.durationLabel}) · {doc.mode}{doc.college ? ` · ${doc.college}` : ""}
+          {doc.domain} · {period(doc)} · {doc.mode}{doc.college ? ` · ${doc.college}` : ""}
         </span>
         <span className="admin-row-meta">
           Issued {fmt(doc.issueDate)}{doc.issuedByEmail ? ` by ${doc.issuedByEmail}` : ""}{doc.templateName ? ` · template: ${doc.templateName}` : ""} · checked {doc.verifyCount} time{doc.verifyCount === 1 ? "" : "s"}
@@ -353,7 +356,7 @@ function DocumentRow({ doc, checked, hasCertificate, hasLor, templates, onCheck,
       {open === "certificate" && (
         <div style={{ flex: "1 1 100%", marginTop: 12 }}>
           <div className="admin-form-grid admin-form-grid--2">
-            <Field label="End date (on the certificate)"><input type="date" value={cert.endDate} onChange={(e) => setCert((c) => ({ ...c, endDate: e.target.value }))} /></Field>
+            <Field label="End date (on the certificate) *"><input type="date" value={cert.endDate} onChange={(e) => setCert((c) => ({ ...c, endDate: e.target.value }))} /></Field>
             <Field label="Issue date"><input type="date" value={cert.issueDate} onChange={(e) => setCert((c) => ({ ...c, issueDate: e.target.value }))} /></Field>
           </div>
           <TemplatePicker type="certificate" templates={templates} value={cert.templateId} onChange={(v) => setCert((c) => ({ ...c, templateId: v }))} />
@@ -451,8 +454,8 @@ function IssueForm({ modes, templates, onIssued, onError }) {
           <select value={form.mode} onChange={set("mode")}>{modes.map((m) => <option key={m}>{m}</option>)}</select>
         </Field>
         <Field label="Start date *"><input required type="date" value={form.startDate} onChange={set("startDate")} /></Field>
-        <Field label="End date *"><input required type="date" value={form.endDate} onChange={set("endDate")} /></Field>
-        <Field label="Duration"><input maxLength={40} value={form.durationLabel} onChange={set("durationLabel")} placeholder="Worked out from the dates" /></Field>
+        {!isOffer && <Field label="End date *"><input required type="date" value={form.endDate} onChange={set("endDate")} /></Field>}
+        <Field label="Duration"><input maxLength={40} value={form.durationLabel} onChange={set("durationLabel")} placeholder={isOffer ? "e.g. 3 Months (optional)" : "Worked out from the dates"} /></Field>
         <Field label="Issue date"><input type="date" value={form.issueDate} onChange={set("issueDate")} /></Field>
         {isOffer && <Field label="Stipend"><input maxLength={80} value={form.stipend} onChange={set("stipend")} placeholder="Empty = unpaid" /></Field>}
       </div>
@@ -550,7 +553,7 @@ function BulkIssue({ modes, templates, onDone, onError, onZip }) {
     <div className="admin-form">
       <h3 style={{ margin: "0 0 10px" }}>Issue from Excel</h3>
       <p className="form-note" style={{ margin: "0 0 12px" }}>
-        Columns: <b>Name, Email, Domain, Start Date, End Date</b> (needed) and College, Enrollment No., Position, Duration, Mode, Stipend, Key Areas (optional).
+        Columns: <b>Name, Email, Domain, Start Date</b> and, for certificates and LORs, <b>End Date</b> (needed); College, Enrollment No., Position, Duration, Mode, Stipend, Key Areas (optional).
         Dates as Excel dates or DD/MM/YYYY. The file is checked first; nothing is issued until you confirm. Rows already issued are skipped, so the same file can be uploaded again.
       </p>
       <div className="admin-form-grid">
@@ -602,7 +605,7 @@ function BulkIssue({ modes, templates, onDone, onError, onZip }) {
               <div className="admin-row" key={r.line}>
                 <div className="admin-row-main">
                   <b>Row {r.line}: {r.name || "(no name)"}</b>
-                  <span className="admin-row-meta">{r.email} · {r.domain} · {fmt(r.startDate)} – {fmt(r.endDate)} ({r.durationLabel}){r.college ? ` · ${r.college}` : ""}</span>
+                  <span className="admin-row-meta">{r.email} · {r.domain} · {period(r)}{r.college ? ` · ${r.college}` : ""}</span>
                   {r.problems.length > 0 && <span className="form-error" style={{ margin: 0 }}>{r.problems.join(" ")}</span>}
                 </div>
               </div>

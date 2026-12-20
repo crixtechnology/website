@@ -504,7 +504,8 @@ router.post(
       if (rows.length < 2) return res.status(400).json({ ok: false, error: "The sheet needs a header row and at least one student." });
       if (rows.length - 1 > MAX_SHEET_ROWS) return res.status(400).json({ ok: false, error: `Up to ${MAX_SHEET_ROWS} rows at a time.` });
       const cols = columnsOf(rows[0]);
-      const missing = ["recipientName", "recipientEmail", "domain", "startDate", "endDate"].filter((f) => cols[f] === undefined);
+      const needed = ["recipientName", "recipientEmail", "domain", "startDate", ...(opts.type === "offer_letter" ? [] : ["endDate"])];
+      const missing = needed.filter((f) => cols[f] === undefined);
       if (missing.length) {
         const names = { recipientName: "Name", recipientEmail: "Email", domain: "Domain", startDate: "Start Date", endDate: "End Date" };
         return res.status(400).json({ ok: false, error: `The sheet has no ${missing.map((m) => names[m]).join(", ")} column.` });

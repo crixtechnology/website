@@ -47,7 +47,7 @@ describe("issuing", () => {
     expect(first.recipientName).toBe("Jay Shah");
     expect(first.recipientEmail).toBe("jay@example.com");
     expect(first.hasAccount).toBe(true);
-    expect(first.durationLabel).toBe("3 Months");
+    expect(first.endDate).toBe(""); // offer letters have none
     expect(first.intact).toBe(true);
     const pdf = await asAdmin(request(app).get(`/api/admin/documents/${first._id}/pdf`)).buffer(true).parse((r, cb) => {
       const chunks = []; r.on("data", (c) => chunks.push(c)); r.on("end", () => cb(null, Buffer.concat(chunks)));
@@ -85,6 +85,11 @@ describe("issuing", () => {
     expect(bad.body.error).toMatch(/before the start date/);
   });
 
+  it("refuses an enrollment number Excel has shortened, instead of printing it", async () => {
+    expect((await issue(offer({ recipientEmail: "e11@example.com", enrollmentNumber: "2.3022E+11" }))).body.error).toMatch(/shortened by Excel to 2\.3022E\+11/);
+    for (const enrollmentNumber of ["230220107001", "E11", "12E45678", ""]) expect(docs.validateInput(offer({ enrollmentNumber })).errors).toEqual([]);
+  });
+
   it("is admin-only", async () => {
     const res = await request(app).post("/api/admin/documents").set("Authorization", `Bearer ${studentToken}`).send(offer({ recipientEmail: "x@example.com" }));
     expect(res.status).toBe(403);
@@ -92,13 +97,13 @@ describe("issuing", () => {
   });
 
   it("issues the certificate for an offer letter, copying its details, once", async () => {
-    const res = await asAdmin(request(app).post(`/api/admin/documents/${first._id}/certificate`)).send({ keyAreas: "HTML\nCSS", issueDate: "2027-03-14" });
+    const res = await asAdmin(request(app).post(`/api/admin/documents/${first._id}/certificate`)).send({ keyAreas: "HTML\nCSS", issueDate: "2027-03-14", endDate: "2027-03-14" });
     expect(res.status).toBe(201);
     expect(res.body.document.type).toBe("certificate");
     expect(res.body.document.recipientName).toBe("Jay Shah");
     expect(res.body.document.offerLetterId).toBe(first._id);
     expect(res.body.document.refNo).toBe(`CRIX/CERT/${year}/03/00002`.replace(`${year}/03`, "2027/03"));
-    const twice = await asAdmin(request(app).post(`/api/admin/documents/${first._id}/certificate`)).send({});
+    const twice = await asAdmin(request(app).post(`/api/admin/documents/${first._id}/certificate`)).send({ endDate: "2027-03-14" });
     expect(twice.status).toBe(409);
   });
 });
@@ -174,8 +179,7 @@ describe("bulk from a sheet", () => {
     expect(res.status).toBe(200);
     expect(res.body.total).toBe(4);
     expect(res.body.ready).toBe(2);
-    expect(res.body.rows[0].durationLabel).toBe("3 Months");
-    expect(res.body.rows[1].durationLabel).toBe("15 Days");
+    expect(res.body.rows.map((r) => r.endDate)).toEqual(["", "", "", ""]); // the sheet's End Date is ignored for offer letters
     expect(res.body.rows[2].problems.join(" ")).toMatch(/Same person/);
     expect(res.body.rows[3].problems.join(" ")).toMatch(/Email is missing/);
     expect(await prisma.issuedDocument.count({ where: { recipientEmail: "riya@example.com" } })).toBe(0);
@@ -570,5 +574,106 @@ describe("documents issued before the registry", () => {
       await asAdmin(request(app).post(`/api/admin/documents/${id}/revoke`)).send({ reason: "test" });
       expect((await asAdmin(request(app).post(`/api/admin/documents/${id}/restore`))).status).toBe(200);
     }
+  });
+});
+
+describe("offer letters have no end date", () => {
+  beforeAll(() => prisma.documentTemplate.deleteMany()); // the built-in wording, not a template left by a test above
+  const open = (over = {}) => offer({ domain: "Open Ended", ...over }); // offer() sends an end date: it must be ignored
+  const bodyOf = async (id) => JSON.parse((await prisma.issuedDocument.findUnique({ where: { id } })).content).body;
+
+  it("gives only the start date, even when an end date is sent, and still verifies", async () => {
+    const res = await issue(open({ recipientEmail: "open1@example.com", recipientName: "Open One" }));
+    expect(res.status).toBe(201);
+    expect(res.body.document).toMatchObject({ endDate: "", durationLabel: "", intact: true });
+    const body = await bodyOf(res.body.document._id);
+    expect(body).toContain("We are delighted to offer you an online internship at CRIX Technology in the domain of **Open Ended**, commencing on **15 December 2026**. Your application");
+    expect(body).toContain("**Start Date:** 15 December 2026");
+    expect(body).not.toMatch(/2027|concluding|Period:|Duration:/);
+    const seen = (await request(app).get(`/api/documents/verify/${res.body.document.verifyCode}`)).body.document;
+    expect(seen).toMatchObject({ result: "genuine", startDate: "2026-12-15", endDate: "" });
+    expect(mailer.sendIssuedDocumentEmail.mock.calls.pop()[0].docs[0].period).toBe("From 15 December 2026");
+  });
+
+  it("gives the duration when the admin enters one", async () => {
+    const res = await issue(open({ recipientEmail: "open2@example.com", recipientName: "Open Two", durationLabel: "3 Months", mode: "Hybrid" }));
+    const body = await bodyOf(res.body.document._id);
+    expect(body).toContain("offer you a 3-month hybrid internship at");
+    expect(body).toContain("**Duration:** 3 Months");
+  });
+
+  it("certificates and LORs still need one, also when made from an offer letter", async () => {
+    for (const type of ["certificate", "lor"]) expect((await issue(open({ recipientEmail: "open4@example.com", type, endDate: "" }))).body.error).toMatch(/End date/);
+    const o = (await issue(open({ recipientEmail: "open5@example.com", recipientName: "Open Five" }))).body.document;
+    const cert = (body) => asAdmin(request(app).post(`/api/admin/documents/${o._id}/certificate`)).send({ withLor: false, ...body });
+    expect((await cert({})).body.error).toMatch(/End date/);
+    expect((await cert({ endDate: "2027-03-14" })).body.document).toMatchObject({ endDate: "2027-03-14", durationLabel: "3 Months" });
+  });
+
+  it("an offer letter template can't use {end_date}, and one that needs a duration says so instead of losing a sentence", async () => {
+    const save = (b) => asAdmin(request(app).post("/api/admin/documents/templates")).send({ type: "offer_letter", name: "Own wording", domains: "Own Domain", ...b });
+    expect((await save({ body: "Until {end_date}." })).body.error).toMatch(/no end date/);
+    const t = (await save({ body: "Dear {name}, you join us for {duration}.\n**Duration:** {duration}" })).body.template;
+    const own = (over) => issue(open({ recipientEmail: "open6@example.com", recipientName: "Open Six", domain: "Own Domain", ...over }));
+    const refused = await own();
+    expect(refused.status).toBe(400);
+    expect(refused.body.error).toMatch(/"Own wording" needs a duration/);
+    await asAdmin(request(app).put(`/api/admin/documents/templates/${t._id}`)).send({ type: "offer_letter", name: "Own wording", domains: "Own Domain", body: "Dear {name}, you join us[duration: for {duration}].\n**Duration:** {duration}" });
+    expect(await bodyOf((await own()).body.document._id)).toBe("Dear Open Six, you join us.");
+  });
+
+  it("a sheet of offer letters needs no End Date column; certificates do", async () => {
+    const up = (type) => asAdmin(request(app).post(`/api/admin/documents/bulk?options=${encodeURIComponent(JSON.stringify({ type }))}`))
+      .set("Content-Type", "application/octet-stream").send(Buffer.from("Name,Email,Domain,Start Date\r\nSheet Open,so@example.com,Open Ended,15/12/2026"));
+    expect((await up("offer_letter")).body).toMatchObject({ ok: true, ready: 1 });
+    expect((await up("certificate")).body.error).toMatch(/End Date/);
+  });
+});
+
+describe("signature and stamp images", () => {
+  it("keep their own shape: fitted into the space, never stretched", async () => {
+    const { jsPDF } = require("jspdf");
+    const doc = new jsPDF();
+    const { signature, stamp } = await docs.getDocumentSettings();
+    for (const [image, w, h] of [[signature, 38, 14.4], [stamp, 26, 26], [stamp, 38, 14.4], [signature, 10, 100]]) {
+      const real = doc.getImageProperties(image.data);
+      const fit = docs._test.fitImage(doc, image, w, h);
+      expect(fit.w / fit.h).toBeCloseTo(real.width / real.height, 5);
+      expect(fit.w).toBeLessThanOrEqual(w + 1e-9);
+      expect(fit.h).toBeLessThanOrEqual(h + 1e-9);
+      expect(Math.max(fit.w / w, fit.h / h)).toBeCloseTo(1, 5); // as large as it can be
+    }
+  });
+});
+
+describe("page breaks", () => {
+  it("never leaves a heading alone at the foot of a page, however long the text before it", async () => {
+    const { Writer } = docs._test;
+    const page = (w) => w.doc.getCurrentPageInfo().pageNumber;
+    const { heading, rich } = Writer.prototype;
+    let headingPage = 0;
+    let checked = 0;
+    const apart = [];
+    const spies = [
+      jest.spyOn(Writer.prototype, "heading").mockImplementation(function (...a) { heading.apply(this, a); headingPage = page(this); }),
+      // Short paragraphs never split, so the page after drawing one is the page it starts on.
+      jest.spyOn(Writer.prototype, "rich").mockImplementation(function (...a) {
+        rich.apply(this, a);
+        if (headingPage) { checked += 1; if (page(this) !== headingPage) apart.push(a[0][0].text.slice(0, 30)); headingPage = 0; }
+      }),
+    ];
+    try {
+      const { value } = docs.validateInput(offer({ recipientName: "Page Break" }));
+      const text = "A paragraph that takes up three lines of the letter, so that it is kept whole and has to move to the next page together with its heading. ".repeat(2);
+      const settings = { signature: null, stamp: null };
+      for (let filler = 0; filler < 16; filler++) {
+        const body = `${"Filler line.\n".repeat(filler)}${Array.from({ length: 12 }, (_, i) => `\n## Heading ${i}\n${text}\n`).join("")}\n## Last\nThe end.`;
+        await docs.buildPdf({ ...value, refNo: "CRIX/INT/2026/12/00000", verifyCode: "0000000000", signatoryName: "A", signatoryTitle: "B", content: { title: "", body } }, settings);
+      }
+    } finally {
+      spies.forEach((x) => x.mockRestore());
+    }
+    expect(checked).toBeGreaterThan(500);
+    expect(apart).toEqual([]);
   });
 });

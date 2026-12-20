@@ -34,7 +34,8 @@ function ResultCard({ doc, viaFile }) {
     ["Domain", doc.domain],
     ["Position", doc.position],
     ["Duration", doc.durationLabel],
-    ["Period", doc.startDate ? `${fmt(doc.startDate)} to ${fmt(doc.endDate)}` : ""],
+    ["Period", doc.startDate && doc.endDate ? `${fmt(doc.startDate)} to ${fmt(doc.endDate)}` : ""],
+    ["Start date", doc.endDate ? "" : fmt(doc.startDate)], // offer letters have no end date
     ["Mode", doc.mode],
     ["Issue date", fmt(doc.issueDate)],
     ["Signed by", doc.signatoryName ? `${doc.signatoryName}, ${doc.signatoryTitle}` : ""],
