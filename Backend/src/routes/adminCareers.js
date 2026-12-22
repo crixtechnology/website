@@ -6,7 +6,7 @@
 const express = require("express");
 const { prisma } = require("../db");
 const { requireAdmin } = require("../middleware/requireAdmin");
-const { FINAL_STATUSES, deleteSnapshotRows } = require("../utils/proctorRetention");
+const { FINAL_STATUSES, deleteSnapshotRows, deleteCvs } = require("../utils/proctorRetention");
 const { queryText, isValidHttpUrl } = require("../utils/validators");
 const { getCareerSettings, saveCareerSettings } = require("../utils/careerSettings");
 const { addNotification, sendCareerEmail } = require("../utils/notifications");
@@ -750,6 +750,38 @@ router.post("/admin/job-applications/bulk-status", requireAdmin, async (req, res
       if (moved) done.push({ _id: id, status: moved.status });
       else skipped.push({ _id: id, status: status || null });
     }
+    res.json({ ok: true, done, skipped });
+  } catch (e) {
+    next(e);
+  }
+});
+
+// Deletes applications for good — with their test, answers, violations, webcam
+// photos and CV — leaving the student's account. Nobody is emailed. The files go
+// first (as on a retest), so a storage hiccup skips that applicant instead of
+// leaving photos or a CV nobody can find; a test still being taken is skipped.
+// Payments made for an application stay, unlinked (history).
+// Body: { ids: [...] }. Answers { done: [{ _id }], skipped: [{ _id, reason }] }.
+router.post("/admin/job-applications/bulk-delete", requireAdmin, async (req, res, next) => {
+  try {
+    const rawIds = (req.body || {}).ids;
+    const ids = Array.isArray(rawIds) ? [...new Set(rawIds.filter((x) => typeof x === "string" && x))] : [];
+    if (!ids.length) return res.status(400).json({ ok: false, error: "Choose at least one applicant." });
+    if (ids.length > MAX_BULK) return res.status(400).json({ ok: false, error: `Up to ${MAX_BULK} applicants at a time.` });
+    const done = [];
+    const skipped = [];
+    for (const id of ids) {
+      const a = await prisma.jobApplication.findUnique({ where: { id }, select: { id: true, cvKey: true, attempt: { select: { id: true, status: true, endsAt: true } } } });
+      if (!a) { skipped.push({ _id: id, reason: "not found" }); continue; }
+      if (a.attempt && a.attempt.status === "in_progress" && a.attempt.endsAt > new Date()) { skipped.push({ _id: id, reason: "test in progress" }); continue; }
+      const photos = a.attempt ? await prisma.testSnapshot.findMany({ where: { attemptId: a.attempt.id }, select: { id: true, storageKey: true } }) : [];
+      const cv = (await deleteSnapshotRows(photos)).failed ? { failed: 1 } : a.cvKey ? await deleteCvs([a]) : { failed: 0 };
+      if (cv.failed) { skipped.push({ _id: id, reason: "storage" }); continue; }
+      const gone = await prisma.jobApplication.deleteMany({ where: { id } }); // the attempt and its rows go with it
+      if (gone.count) done.push({ _id: id });
+      else skipped.push({ _id: id, reason: "not found" });
+    }
+    if (done.length) console.log(`[admin] ${req.admin.sub} deleted ${done.length} job application(s): ${done.map((d) => d._id).join(", ")}`);
     res.json({ ok: true, done, skipped });
   } catch (e) {
     next(e);

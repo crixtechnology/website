@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom";
 import {
   getAdminToken, adminGetJobApplications, adminGetJobApplication, adminSetJobApplicationStatus, adminAllowRetest,
   adminExportJobApplications, adminGetJobOpenings, adminGetTestSnapshot, adminGetApplicationCv,
-  adminBulkJobApplicationStatus, adminGrantTestAccess, adminGiveTestAccess, adminRevokeTestAccess, adminGetUsers,
+  adminBulkJobApplicationStatus, adminBulkDeleteJobApplications, adminGrantTestAccess, adminGiveTestAccess, adminRevokeTestAccess, adminGetUsers,
 } from "../../services/api.js";
 import { UserContext } from "../../context/UserContext.jsx";
 import { usePageMeta } from "../../hooks/usePageMeta.js";
@@ -492,6 +492,40 @@ export default function AdminApplicants() {
     load(filters);
   };
 
+  // Deletes the ticked applications for good: no email, the account stays.
+  const removeTicked = async () => {
+    if (bulk || !picked.length) return;
+    const ids = picked.map((a) => a._id);
+    const names = picked.slice(0, 5).map((a) => a.user?.name || "an applicant").join(", ");
+    if (!window.confirm([
+      `Delete ${plural(ids.length, "application")} for good? (${names}${ids.length > 5 ? ", …" : ""})`,
+      "Each one's test, answers, webcam photos and CV are deleted too. The students are not emailed, and their accounts stay. This can't be undone.",
+    ].join("\n\n"))) return;
+    setNotice({ kind: "", text: "" });
+    let done = 0;
+    let error = "";
+    const reasons = [];
+    for (let i = 0; i < ids.length; i += BULK_SLICE) {
+      setBulk({ action: "delete", done: i, total: ids.length });
+      const res = await adminBulkDeleteJobApplications(ids.slice(i, i + BULK_SLICE));
+      if (!res.ok) { error = res.error || "Could not delete the applications."; break; }
+      done += res.done.length;
+      reasons.push(...res.skipped.map((x) => x.reason));
+    }
+    setBulk(null);
+    setTicked(new Set());
+    const running = reasons.filter((r) => r === "test in progress").length;
+    const stuck = reasons.filter((r) => r === "storage").length;
+    setNotice(error
+      ? { kind: "error", text: `${error} ${done} of ${ids.length} were deleted before it stopped; the list below is up to date.` }
+      : { kind: done ? "ok" : "error", text: [
+        `${plural(done, "application")} deleted.`,
+        running ? `${running} skipped: their test is still in progress.` : "",
+        stuck ? `${stuck} skipped: their files couldn't be deleted just now. Try again in a few minutes.` : "",
+      ].filter(Boolean).join(" ") });
+    load(filters);
+  };
+
   const exportExcel = async () => {
     if (exporting) return;
     setExporting(true);
@@ -577,9 +611,14 @@ export default function AdminApplicants() {
                     </button>
                   );
                 })}
+                {picked.length > 0 && (
+                  <button className="btn btn-ghost admin-danger" disabled={!!bulk} onClick={removeTicked}>
+                    {bulk && bulk.action === "delete" ? `Deleting… ${bulk.done} of ${bulk.total}` : `Delete (${picked.length})`}
+                  </button>
+                )}
               </div>
               <p className="form-note" style={{ margin: "8px 0 0" }}>
-                Choose a role above to take everyone who applied for it. Applicants who haven't finished their test can't be decided yet and are skipped.
+                Choose a role above to take everyone who applied for it. Applicants who haven't finished their test can't be decided yet and are skipped. Delete removes the ticked applications for good, without emailing anyone.
               </p>
               <div className="admin-list" style={{ marginTop: 14 }}>
                 {applications.map((a) => (
