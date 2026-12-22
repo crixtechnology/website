@@ -106,6 +106,26 @@ describe("bulk decisions", () => {
     expect(api.adminBulkJobApplicationStatus).not.toHaveBeenCalled();
   });
 
+  it("deletes every ticked applicant, whatever their status, after a warning, and says who was skipped", async () => {
+    await openList([app("a1", "submitted", "Asha"), app("a2", "test_pending", "Ravi"), app("a3", "selected", "Meera")]);
+    api.adminBulkDeleteJobApplications.mockResolvedValue({ ok: true, done: [{ _id: "a1" }, { _id: "a3" }], skipped: [{ _id: "a2", reason: "test in progress" }] });
+    await click(boxes()[0]);
+    expect(button("Delete").textContent).toBe("Delete (3)");
+    await click(button("Delete"));
+    expect(window.confirm.mock.calls[0][0]).toMatch(/Delete 3 applications for good\? \(Asha, Ravi, Meera\).*not emailed, and their accounts stay/s);
+    expect(api.adminBulkDeleteJobApplications).toHaveBeenCalledWith(["a1", "a2", "a3"]);
+    expect(container.textContent).toContain("2 applications deleted. 1 skipped: their test is still in progress.");
+    expect(api.adminBulkJobApplicationStatus).not.toHaveBeenCalled();
+  });
+
+  it("deletes nothing when the admin cancels", async () => {
+    window.confirm = jest.fn(() => false);
+    await openList([app("a1", "submitted")]);
+    await click(boxes()[1]);
+    await click(button("Delete"));
+    expect(api.adminBulkDeleteJobApplications).not.toHaveBeenCalled();
+  });
+
   it("sends a long list in slices, and says how far it got when one fails", async () => {
     await openList(Array.from({ length: 60 }, (_, i) => app(`a${i}`, "submitted")));
     api.adminBulkJobApplicationStatus

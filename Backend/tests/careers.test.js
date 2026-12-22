@@ -1293,6 +1293,51 @@ describe("deciding many applications at once (admin)", () => {
     expect(mailer.sendApplicationStatusEmail).toHaveBeenCalledTimes(1);
   });
 
+  it("deletes applications for good — test, photos and CV too — but not the account, a payment or a running test", async () => {
+    const del = (ids) => asAdmin(request(app).post("/api/admin/job-applications/bulk-delete")).send({ ids });
+    const storage = require("../src/utils/proctorStorage");
+    storage.deleteSnapshot.mockClear();
+    const [tested, rejected, running] = await Promise.all(["submitted", "rejected", "submitted"].map(applicant));
+    const attempt = (a, status, endsAt) => prisma.testAttempt.create({ data: { applicationId: a.id, userId: a.userId, startedAt: new Date(), endsAt, settings: {}, paper: [], status } });
+    const done = await attempt(tested, "submitted", new Date());
+    await prisma.testSnapshot.create({ data: { attemptId: done.id, storageKey: "local:del/a.jpg" } });
+    await prisma.jobApplication.update({ where: { id: rejected.id }, data: { cvKey: "local:del/cv.pdf", cvFileName: "cv.pdf" } });
+    await attempt(running, "in_progress", new Date(Date.now() + 60 * 60 * 1000));
+    const pay = await prisma.payment.create({ data: { userId: tested.userId, jobApplicationId: tested.id, amount: 100, status: "paid", razorpayOrderId: `order_del_${n}` } });
+
+    const res = await del([tested.id, rejected.id, running.id, "no-such-id"]);
+    expect(res.status).toBe(200);
+    expect(res.body.done).toEqual([{ _id: tested.id }, { _id: rejected.id }]);
+    expect(res.body.skipped).toEqual([{ _id: running.id, reason: "test in progress" }, { _id: "no-such-id", reason: "not found" }]);
+    expect(await prisma.jobApplication.count({ where: { id: { in: [tested.id, rejected.id] } } })).toBe(0);
+    expect(await prisma.testAttempt.count({ where: { id: done.id } })).toBe(0);
+    expect(await prisma.testSnapshot.count({ where: { attemptId: done.id } })).toBe(0);
+    expect(storage.deleteSnapshot.mock.calls.map((c) => c[0]).sort()).toEqual(["local:del/a.jpg", "local:del/cv.pdf"]);
+    expect(await prisma.user.count({ where: { id: { in: [tested.userId, rejected.userId] } } })).toBe(2);
+    expect((await prisma.payment.findUnique({ where: { id: pay.id } })).jobApplicationId).toBeNull();
+    expect(await statusOf(running.id)).toBe("submitted");
+    expect(mailer.sendApplicationStatusEmail).not.toHaveBeenCalled();
+  });
+
+  it("keeps an application whose files can't be deleted from storage just now", async () => {
+    const a = await applicant("submitted");
+    await prisma.jobApplication.update({ where: { id: a.id }, data: { cvKey: "local:stuck/cv.pdf" } });
+    const storage = require("../src/utils/proctorStorage");
+    storage.deleteSnapshot.mockRejectedValueOnce(new Error("storage down"));
+    const res = await asAdmin(request(app).post("/api/admin/job-applications/bulk-delete")).send({ ids: [a.id] });
+    expect(res.body).toMatchObject({ done: [], skipped: [{ _id: a.id, reason: "storage" }] });
+    expect(await statusOf(a.id)).toBe("submitted");
+  });
+
+  it("delete is for admins, and checks what it is sent", async () => {
+    const a = await applicant("submitted");
+    expect((await request(app).post("/api/admin/job-applications/bulk-delete").send({ ids: [a.id] })).status).toBe(401);
+    for (const body of [{ ids: [] }, { ids: "x" }, { ids: Array.from({ length: 26 }, (_, i) => `x${i}`) }, {}]) {
+      expect((await asAdmin(request(app).post("/api/admin/job-applications/bulk-delete")).send(body)).status).toBe(400);
+    }
+    expect(await statusOf(a.id)).toBe("submitted");
+  });
+
   it("is for admins, and checks what it is sent", async () => {
     const a = await applicant("submitted");
     expect((await request(app).post("/api/admin/job-applications/bulk-status").send({ action: "select", ids: [a.id] })).status).toBe(401);
