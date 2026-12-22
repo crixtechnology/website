@@ -1,7 +1,7 @@
 import { useContext, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
-  getAdminToken, adminGetUsers, adminGetUser, adminUpdateUser, adminDeleteUser, adminResetUserPassword,
+  getAdminToken, adminGetUsers, adminGetUser, adminUpdateUser, adminDeleteUser, adminBulkDeleteUsers, adminBulkCreditUsers, adminResetUserPassword,
   adminGetCourses, adminGrantSubscription, adminUpdateSubscription, adminRemoveSubscription,
 } from "../../services/api.js";
 import { UserContext } from "../../context/UserContext.jsx";
@@ -12,6 +12,13 @@ import { phoneError } from "../../utils/phone.js";
 import PhoneInput from "../../components/PhoneInput.jsx";
 import { CopyButton } from "../../components/ui.jsx";
 import WalletPanel from "../../components/WalletPanel.jsx";
+
+const BULK_SLICE = 25; // the most the server takes per request
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const SKIP_REASONS = {
+  "withdrawal being paid": "a referral withdrawal is still being paid to them",
+  storage: "their test photos or CV couldn't be deleted just now — try again in a few minutes",
+};
 
 function fmtDate(d) {
   return d ? new Date(d).toLocaleDateString("en-IN") : "—";
@@ -48,6 +55,10 @@ export default function AdminUsers() {
   const [courses, setCourses] = useState([]);
   const [grantForm, setGrantForm] = useState({ courseId: "", endDate: "" });
   const [granting, setGranting] = useState(false);
+  const [ticked, setTicked] = useState(() => new Set());
+  const [bulk, setBulk] = useState(null); // { action, done, total } while a bulk action runs
+  const [credit, setCredit] = useState("300"); // rupees for "Add credit"
+  const [notice, setNotice] = useState({ kind: "", text: "" });
 
   const loadList = async (query) => {
     setLoading(true);
@@ -161,6 +172,69 @@ Only do this after confirming it's really them (WhatsApp or phone). Their curren
 
   const isSelf = detail && me && String(detail.user._id) === String(me.id);
 
+  // Students only (admin accounts, yours included, are deleted one at a time),
+  // and only those on screen, so one hidden by the search is never deleted.
+  const deletable = users.filter((u) => u.role !== "admin" && !(me && String(u._id) === String(me.id)));
+  const picked = deletable.filter((u) => ticked.has(u._id));
+  const tick = (id, on) => setTicked((t) => { const n = new Set(t); if (on) n.add(id); else n.delete(id); return n; });
+
+  const removeTicked = async () => {
+    if (bulk || !picked.length) return;
+    const ids = picked.map((u) => u._id);
+    const names = picked.slice(0, 5).map((u) => u.name || u.email).join(", ");
+    if (!window.confirm([
+      `Delete ${plural(ids.length, "account")} for good? (${names}${ids.length > 5 ? ", …" : ""})`,
+      "Each one's profile, course access, wallet credit, referral earnings, applications, tests and messages are deleted. Payments and receipts are kept, as tax law requires. Nobody is emailed. This can't be undone.",
+    ].join("\n\n"))) return;
+    setNotice({ kind: "", text: "" });
+    let done = 0;
+    let error = "";
+    const skipped = [];
+    for (let i = 0; i < ids.length; i += BULK_SLICE) {
+      setBulk({ action: "delete", done: i, total: ids.length });
+      const res = await adminBulkDeleteUsers(ids.slice(i, i + BULK_SLICE));
+      if (!res.ok) { error = res.error || "Could not delete the accounts."; break; }
+      done += res.done.length;
+      skipped.push(...res.skipped);
+      if (res.done.some((d) => d._id === selectedId)) closeDetail();
+    }
+    setBulk(null);
+    setTicked(new Set());
+    const why = Object.entries(SKIP_REASONS).map(([key, text]) => {
+      const n = skipped.filter((x) => x.reason === key).length;
+      return n ? `${n} skipped: ${text}.` : "";
+    }).filter(Boolean);
+    setNotice(error
+      ? { kind: "error", text: `${error} ${done} of ${ids.length} were deleted before it stopped; the list below is up to date.` }
+      : { kind: done ? "ok" : "error", text: [`${plural(done, "account")} deleted.`, ...why].join(" ") });
+    loadList(q);
+  };
+
+  // The same wallet credit for every ticked student; each is emailed about it.
+  const creditTicked = async () => {
+    if (bulk || !picked.length) return;
+    const rupees = Number(credit);
+    if (!Number.isInteger(rupees) || rupees <= 0 || rupees > 100000) { setNotice({ kind: "error", text: "Enter the credit as a whole number of rupees (up to ₹1,00,000)." }); return; }
+    const ids = picked.map((u) => u._id);
+    const names = picked.slice(0, 5).map((u) => u.name || u.email).join(", ");
+    if (!window.confirm(`Add ₹${rupees} bonus credit to the wallets of ${plural(ids.length, "student")}? (${names}${ids.length > 5 ? ", …" : ""})\n\n₹${(rupees * ids.length).toLocaleString("en-IN")} in all. Each one is emailed about it.`)) return;
+    setNotice({ kind: "", text: "" });
+    let done = 0;
+    let error = "";
+    for (let i = 0; i < ids.length; i += BULK_SLICE) {
+      setBulk({ action: "credit", done: i, total: ids.length });
+      const res = await adminBulkCreditUsers(ids.slice(i, i + BULK_SLICE), rupees);
+      if (!res.ok) { error = res.error || "Could not add the credit."; break; }
+      done += res.done.length;
+    }
+    setBulk(null);
+    setTicked(new Set());
+    setNotice(error
+      ? { kind: "error", text: `${error} ${done} of ${ids.length} got the credit before it stopped.` }
+      : { kind: done ? "ok" : "error", text: `₹${rupees} bonus credit added to ${plural(done, "wallet")}.${done < ids.length ? ` ${ids.length - done} couldn't get it.` : ""}` });
+    if (selectedId && ids.includes(selectedId)) openDetail(selectedId);
+  };
+
   return (
     <section className="section" style={{ paddingTop: 140 }}>
       <div className="wrap">
@@ -181,6 +255,7 @@ Only do this after confirming it's really them (WhatsApp or phone). Their curren
         />
 
         {error && <p className="form-error">{error}</p>}
+        {notice.text && <p className={notice.kind === "ok" ? "ref-ok" : "form-error"} role="status">{notice.text}</p>}
 
         <div className={`admin-split${selectedId ? " has-detail" : ""}`}>
           {loading ? (
@@ -189,6 +264,31 @@ Only do this after confirming it's really them (WhatsApp or phone). Their curren
             <p style={{ color: "var(--muted)" }}>{q ? "No users match that search." : "No users yet."}</p>
           ) : (
             <div className="admin-list">
+              {deletable.length > 0 && (
+                <div className="admin-actions" style={{ alignItems: "center" }}>
+                  <label className="check-row" style={{ margin: 0 }}>
+                    <input type="checkbox" disabled={!!bulk} checked={picked.length === deletable.length}
+                      ref={(el) => { if (el) el.indeterminate = picked.length > 0 && picked.length < deletable.length; }}
+                      onChange={(e) => setTicked(e.target.checked ? new Set(deletable.map((u) => u._id)) : new Set())} />
+                    <span>{picked.length ? `${picked.length} of ${deletable.length} ticked` : `Select all ${deletable.length} shown`}</span>
+                  </label>
+                  {picked.length > 0 && (
+                    <>
+                      <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                        ₹<input type="number" min={1} max={100000} step={1} value={credit} disabled={!!bulk} aria-label="Bonus credit in rupees"
+                          onChange={(e) => setCredit(e.target.value)}
+                          style={{ width: 80, padding: "6px 8px", background: "transparent", color: "inherit", border: "1px solid var(--line, rgba(127,127,127,.45))", borderRadius: 8, font: "inherit" }} />
+                        <button type="button" className="btn btn-solid" disabled={!!bulk} onClick={creditTicked}>
+                          {bulk && bulk.action === "credit" ? `Adding… ${bulk.done} of ${bulk.total}` : `Add credit (${picked.length})`}
+                        </button>
+                      </span>
+                      <button type="button" className="btn btn-ghost admin-danger" disabled={!!bulk} onClick={removeTicked}>
+                        {bulk && bulk.action === "delete" ? `Deleting… ${bulk.done} of ${bulk.total}` : `Delete (${picked.length})`}
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
               {users.map((u) => (
                 <div
                   className="admin-row"
@@ -196,7 +296,11 @@ Only do this after confirming it's really them (WhatsApp or phone). Their curren
                   style={{ cursor: "pointer", borderColor: selectedId === u._id ? "var(--cyan)" : undefined }}
                   onClick={() => openDetail(u._id)}
                 >
-                  <div className="admin-row-main">
+                  {deletable.includes(u) ? (
+                    <input type="checkbox" checked={ticked.has(u._id)} disabled={!!bulk} aria-label={`Tick ${u.name || u.email}`}
+                      onClick={(e) => e.stopPropagation()} onChange={(e) => tick(u._id, e.target.checked)} />
+                  ) : <span style={{ width: 13 }} aria-hidden="true" />}
+                  <div className="admin-row-main" style={{ flex: 1 }}>
                     <b>
                       {u.name} {u.role === "admin" && <span className="admin-pill admin-role">admin</span>}
                       {u.role !== "admin" && (u.profilePending || !u.phone) && (

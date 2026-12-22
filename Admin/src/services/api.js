@@ -433,6 +433,30 @@ export async function adminAdjustWallet(id, rupees, note) {
   }
 }
 
+export async function adminBulkDeleteUsers(ids) {
+  try {
+    const res = await authFetch("/admin/users/bulk-delete", { method: "POST", body: JSON.stringify({ ids }) });
+    if (res.status === 401) adminLogout();
+    const data = await res.json();
+    if (!res.ok) return { ok: false, error: data.error || "Could not delete the accounts" };
+    return data;
+  } catch (e) {
+    return { ok: false, error: "Could not delete the accounts" };
+  }
+}
+
+export async function adminBulkCreditUsers(ids, rupees, note) {
+  try {
+    const res = await authFetch("/admin/users/bulk-credit", { method: "POST", body: JSON.stringify({ ids, rupees, ...(note ? { note } : {}) }) });
+    if (res.status === 401) adminLogout();
+    const data = await res.json();
+    if (!res.ok) return { ok: false, error: data.error || "Could not add the credit" };
+    return data;
+  } catch (e) {
+    return { ok: false, error: "Could not add the credit" };
+  }
+}
+
 export async function adminDeleteUser(id) {
   try {
     const res = await authFetch(`/admin/users/${id}`, { method: "DELETE" });
