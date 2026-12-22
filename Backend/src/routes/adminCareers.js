@@ -11,7 +11,7 @@ const { queryText, isValidHttpUrl } = require("../utils/validators");
 const { getCareerSettings, saveCareerSettings } = require("../utils/careerSettings");
 const { addNotification, sendCareerEmail } = require("../utils/notifications");
 const { readSnapshot, checkStorage, PENDING_PREFIX } = require("../utils/proctorStorage");
-const { lapsedCredit } = require("../utils/wallet");
+const { lapsedCredit, parseBonus, grantSelectionBonus, MAX_ADJUSTMENT_RUPEES } = require("../utils/wallet");
 const { readSpreadsheet } = require("../utils/spreadsheet");
 const {
   CATEGORIES, GENERAL_CATEGORIES, TECH_CATEGORIES, MAX_PER_CATEGORY, STATUS_LABELS, isCategory, normalizeCounts, shapeOpening, positionsOf, OPENING_COUNTS, finalizeExpiredAttempts, grantTestAccess,
@@ -727,7 +727,11 @@ const BULK_ACTIONS = {
 // emails don't all go out in the same moment.
 const MAX_BULK = 25;
 
-// Body: { ids: [...], action }. Answers { done: [{ _id, status }], skipped: [{ _id, status }] }.
+// bonusRupees (with "select" only): wallet credit for each one selected.
+const badBonus = `The bonus must be a whole number of rupees, up to ₹${MAX_ADJUSTMENT_RUPEES.toLocaleString("en-IN")}.`;
+
+// Body: { ids: [...], action, bonusRupees? }.
+// Answers { done: [{ _id, status, bonus? }], skipped: [{ _id, status }] }.
 router.post("/admin/job-applications/bulk-status", requireAdmin, async (req, res, next) => {
   try {
     const { ids: rawIds, action } = req.body || {};
@@ -736,6 +740,8 @@ router.post("/admin/job-applications/bulk-status", requireAdmin, async (req, res
     const ids = Array.isArray(rawIds) ? [...new Set(rawIds.filter((x) => typeof x === "string" && x))] : [];
     if (!ids.length) return res.status(400).json({ ok: false, error: "Choose at least one applicant." });
     if (ids.length > MAX_BULK) return res.status(400).json({ ok: false, error: `Up to ${MAX_BULK} applicants at a time.` });
+    const bonus = action === "select" ? parseBonus(req.body.bonusRupees) : 0;
+    if (Number.isNaN(bonus)) return res.status(400).json({ ok: false, error: badBonus });
 
     const found = await prisma.jobApplication.findMany({ where: { id: { in: ids } }, select: { id: true, status: true } });
     const statusOf = new Map(found.map((a) => [a.id, a.status]));
@@ -747,7 +753,10 @@ router.post("/admin/job-applications/bulk-status", requireAdmin, async (req, res
       const data = { status: to, closedAt: FINAL_STATUSES.includes(to) ? new Date() : null, clearedAt: null };
       // Only from the status just read: if someone else changed it meanwhile, it is skipped.
       const moved = to ? await moveApplication(id, [status], data, req.admin.sub) : null;
-      if (moved) done.push({ _id: id, status: moved.status });
+      if (moved) {
+        const credited = moved.status === "selected" ? await grantSelectionBonus({ application: moved, rupees: bonus, adminId: req.admin.sub }) : 0;
+        done.push({ _id: id, status: moved.status, ...(credited ? { bonus: credited } : {}) });
+      }
       else skipped.push({ _id: id, status: status || null });
     }
     res.json({ ok: true, done, skipped });
@@ -795,6 +804,8 @@ router.post("/admin/job-applications/:id/status", requireAdmin, async (req, res,
     const { action, interviewAt, interviewLink, note } = req.body || {};
     const rule = typeof action === "string" ? ACTIONS[action] : null;
     if (!rule) return res.status(400).json({ ok: false, error: `action must be one of: ${Object.keys(ACTIONS).join(", ")}` });
+    const bonus = action === "select" ? parseBonus(req.body.bonusRupees) : 0;
+    if (Number.isNaN(bonus)) return res.status(400).json({ ok: false, error: badBonus });
     if (note !== undefined && (typeof note !== "string" || note.length > 500)) {
       return res.status(400).json({ ok: false, error: "Keep the note under 500 characters." });
     }
@@ -830,8 +841,9 @@ router.post("/admin/job-applications/:id/status", requireAdmin, async (req, res,
       if (!existing) return res.status(404).json({ ok: false, error: "Application not found" });
       return res.status(400).json({ ok: false, error: `That isn't possible while the application is "${STATUS_LABELS[existing.status] || existing.status}".` });
     }
+    const credited = await grantSelectionBonus({ application, rupees: bonus, adminId: req.admin.sub });
 
-    res.json({ ok: true, application: shapeApplicant(application) });
+    res.json({ ok: true, application: shapeApplicant(application), ...(credited ? { bonus: credited } : {}) });
   } catch (e) {
     next(e);
   }

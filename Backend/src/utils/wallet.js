@@ -271,8 +271,38 @@ async function adjustCredit({ userId, rupees, note, adminId }) {
   return result;
 }
 
+// ---------- selection bonus ----------
+// Optional credit an admin adds when selecting a candidate. The entry's id is
+// derived from the application's, so one application earns it at most once
+// (a retried or doubled request is ignored). It never expires, like other
+// credit from an admin. Returns the rupees credited, or 0.
+const SELECTION_BONUS_RUPEES = 300; // what the admin page suggests
+// undefined/0 = no bonus; NaN = not a valid amount.
+function parseBonus(value) {
+  if (value === undefined || value === null || value === 0) return 0;
+  return Number.isInteger(value) && value > 0 && value <= MAX_ADJUSTMENT_RUPEES ? value : NaN;
+}
+async function grantSelectionBonus({ application, rupees, adminId }) {
+  const user = application && application.user;
+  if (!user || !(rupees > 0)) return 0;
+  const roleTitle = application.opening ? application.opening.title : "a role";
+  const note = `Bonus for being selected: ${roleTitle}`.slice(0, MAX_NOTE_LENGTH);
+  try {
+    await prisma.creditEntry.create({ data: { id: `selection_${application.id}`, userId: user.id, amount: rupees * 100, kind: "adjustment", note } });
+  } catch (e) {
+    if (e && e.code === "P2002") return 0;
+    throw e;
+  }
+  console.log(`[admin] ${adminId} added a ₹${rupees} selection bonus to the wallet of user ${user.id} (application ${application.id})`);
+  notifyCreditAdded({ user, rupees, balanceRupees: (await creditBalance(user.id)) / 100, reason: "admin", note });
+  return rupees;
+}
+
 module.exports = {
   WALLET_ORDER_PREFIX,
+  SELECTION_BONUS_RUPEES,
+  parseBonus,
+  grantSelectionBonus,
   MAX_ADJUSTMENT_RUPEES,
   isWalletPayment,
   lockUser,
