@@ -7,7 +7,7 @@ const { serialize } = require("../utils/serialize");
 const bcrypt = require("bcryptjs");
 const { generateDefaultPassword } = require("../utils/passwordVault");
 const { clearOtps } = require("../utils/otp");
-const { getWallet } = require("../utils/wallet");
+const { getWallet, adjustCredit, MAX_ADJUSTMENT_RUPEES } = require("../utils/wallet");
 
 const { queryText } = require("../utils/validators");
 const router = express.Router();
@@ -134,6 +134,66 @@ router.post("/admin/users/:id/reset-password", requireAdmin, async (req, res, ne
 
     res.set("Cache-Control", "no-store");
     res.json({ ok: true, tempPassword });
+  } catch (e) {
+    next(e);
+  }
+});
+
+// Many student accounts at once, each erased exactly as above. Admin accounts
+// (and your own) are left out: delete those one at a time. An account that
+// can't be erased just now (a withdrawal being paid, storage unreachable) is
+// skipped with the reason; the others still go. Nobody is emailed.
+// Body: { ids: [...] } (up to 25; the page sends longer lists in slices).
+// Answers { done: [{ _id }], skipped: [{ _id, reason }] }.
+const MAX_BULK_DELETE = 25;
+router.post("/admin/users/bulk-delete", requireAdmin, async (req, res, next) => {
+  try {
+    const rawIds = (req.body || {}).ids;
+    const ids = Array.isArray(rawIds) ? [...new Set(rawIds.filter((x) => typeof x === "string" && x))] : [];
+    if (!ids.length) return res.status(400).json({ ok: false, error: "Choose at least one account." });
+    if (ids.length > MAX_BULK_DELETE) return res.status(400).json({ ok: false, error: `Up to ${MAX_BULK_DELETE} accounts at a time.` });
+    const done = [];
+    const skipped = [];
+    for (const id of ids) {
+      if (id === String(req.admin.sub)) { skipped.push({ _id: id, reason: "your own account" }); continue; }
+      const target = await prisma.user.findUnique({ where: { id } });
+      if (!target) { skipped.push({ _id: id, reason: "not found" }); continue; }
+      if (target.role === "admin") { skipped.push({ _id: id, reason: "admin account" }); continue; }
+      const result = await deleteAccount(target, { requestedBy: "admin", adminId: String(req.admin.sub) });
+      if (result.ok) done.push({ _id: id });
+      else skipped.push({ _id: id, reason: result.status === 409 ? "withdrawal being paid" : "storage" });
+    }
+    if (done.length) console.log(`[admin] ${req.admin.sub} deleted ${done.length} user(s): ${done.map((d) => d._id).join(", ")}`);
+    res.json({ ok: true, done, skipped });
+  } catch (e) {
+    next(e);
+  }
+});
+
+// Adds the same wallet credit to many students at once — each through
+// adjustCredit, as from one student's wallet panel, so each is emailed about it.
+// Admin accounts have no wallet to use and are skipped.
+// Body: { ids: [...], rupees: whole number > 0, note? }. Answers like bulk-delete.
+router.post("/admin/users/bulk-credit", requireAdmin, async (req, res, next) => {
+  try {
+    const { ids: rawIds, rupees, note } = req.body || {};
+    const ids = Array.isArray(rawIds) ? [...new Set(rawIds.filter((x) => typeof x === "string" && x))] : [];
+    if (!ids.length) return res.status(400).json({ ok: false, error: "Choose at least one student." });
+    if (ids.length > MAX_BULK_DELETE) return res.status(400).json({ ok: false, error: `Up to ${MAX_BULK_DELETE} students at a time.` });
+    if (!Number.isInteger(rupees) || rupees <= 0 || rupees > MAX_ADJUSTMENT_RUPEES) {
+      return res.status(400).json({ ok: false, error: `Enter a whole number of rupees, up to ₹${MAX_ADJUSTMENT_RUPEES.toLocaleString("en-IN")}.` });
+    }
+    const done = [];
+    const skipped = [];
+    for (const id of ids) {
+      const target = await prisma.user.findUnique({ where: { id }, select: { role: true } });
+      if (!target) { skipped.push({ _id: id, reason: "not found" }); continue; }
+      if (target.role === "admin") { skipped.push({ _id: id, reason: "admin account" }); continue; }
+      const result = await adjustCredit({ userId: id, rupees, note: typeof note === "string" && note.trim() ? note : "Bonus from Crix", adminId: req.admin.sub });
+      if (result.ok) done.push({ _id: id, balance: result.balance });
+      else skipped.push({ _id: id, reason: result.error });
+    }
+    res.json({ ok: true, done, skipped });
   } catch (e) {
     next(e);
   }
