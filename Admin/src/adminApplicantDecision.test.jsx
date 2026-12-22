@@ -92,7 +92,7 @@ describe("bulk decisions", () => {
     expect(["Select", "Shortlist", "Reject"].map((b) => button(b).textContent)).toEqual(["Select (2)", "Shortlist (1)", "Reject (2)"]);
     await click(button("Reject"));
     expect(window.confirm.mock.calls[0][0]).toMatch(/Reject 2 applicants for Web Intern.*1 other ticked applicant will be skipped/s);
-    expect(api.adminBulkJobApplicationStatus).toHaveBeenCalledWith(["a1", "a2"], "reject");
+    expect(api.adminBulkJobApplicationStatus).toHaveBeenCalledWith(["a1", "a2"], "reject", {});
     expect(container.textContent).toContain("2 applicants rejected and notified.");
     expect(boxes().some((b) => b.checked)).toBe(false);
   });
@@ -104,6 +104,27 @@ describe("bulk decisions", () => {
     await click(button("Select"));
     expect(window.confirm.mock.calls[0][0]).toMatch(/without a shortlist or interview/);
     expect(api.adminBulkJobApplicationStatus).not.toHaveBeenCalled();
+  });
+
+  it("can add a bonus to each selected applicant's wallet, and says how many got it", async () => {
+    await openList([app("a1", "submitted"), app("a2", "shortlisted")]);
+    api.adminBulkJobApplicationStatus.mockImplementation(async (ids) => ({ ok: true, done: ids.map((_id) => ({ _id, bonus: 300 })), skipped: [] }));
+    expect(container.textContent).not.toContain("bonus credit");
+    await click(boxes()[0]);
+    const toggle = [...container.querySelectorAll("label")].find((l) => l.textContent.includes("bonus credit"));
+    expect(toggle.querySelector("input[type=number]").value).toBe("300");
+    await click(toggle.querySelector("input[type=checkbox]"));
+    await click(button("Select"));
+    expect(window.confirm.mock.calls[0][0]).toMatch(/₹300 bonus credit is added to each selected applicant's wallet \(₹600 in all\)/);
+    expect(api.adminBulkJobApplicationStatus).toHaveBeenCalledWith(["a1", "a2"], "select", { bonusRupees: 300 });
+    expect(container.textContent).toContain("2 applicants selected and notified. ₹300 bonus credit added to 2 wallets.");
+  });
+
+  it("sends no bonus unless it is ticked", async () => {
+    await openList([app("a1", "submitted")]);
+    await click(boxes()[0]);
+    await click(button("Select"));
+    expect(api.adminBulkJobApplicationStatus).toHaveBeenCalledWith(["a1"], "select", {});
   });
 
   it("deletes every ticked applicant, whatever their status, after a warning, and says who was skipped", async () => {

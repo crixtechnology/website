@@ -81,6 +81,7 @@ function ApplicantReview({ id, onBack, onChanged }) {
   const [interview, setInterview] = useState({ at: "", link: "" });
   const [note, setNote] = useState("");
   const [showAnswers, setShowAnswers] = useState(false);
+  const [bonus, setBonus] = useState({ on: false, rupees: BONUS_DEFAULT });
 
   const load = async () => {
     const res = await adminGetJobApplication(id);
@@ -126,12 +127,14 @@ function ApplicantReview({ id, onBack, onChanged }) {
 
   const act = async (action, label, extra = {}) => {
     if (busy) return;
-    if (!window.confirm(`${label} — ${a.user?.name || "this candidate"}? They will be emailed and notified on their dashboard.`)) return;
+    const give = action === "select" ? bonusValue(bonus) : 0;
+    if (action === "select" && !bonusValid(bonus)) { setMsg({ kind: "error", text: "Enter the bonus as a whole number of rupees (up to ₹1,00,000), or untick it." }); return; }
+    if (!window.confirm(`${label} — ${a.user?.name || "this candidate"}? They will be emailed and notified on their dashboard.${give ? `\n\n₹${give} bonus credit is added to their wallet.` : ""}`)) return;
     setBusy(true);
     setMsg({ kind: "", text: "" });
-    const res = await adminSetJobApplicationStatus(id, { action, note, ...extra });
+    const res = await adminSetJobApplicationStatus(id, { action, note, ...extra, ...(give ? { bonusRupees: give } : {}) });
     setBusy(false);
-    if (res.ok) { setMsg({ kind: "ok", text: `Done — the candidate is now "${res.application.statusLabel}" and has been notified.` }); await load(); onChanged && onChanged(); }
+    if (res.ok) { setMsg({ kind: "ok", text: `Done — the candidate is now "${res.application.statusLabel}" and has been notified.${res.bonus ? ` ₹${res.bonus} bonus credit was added to their wallet.` : ""}` }); await load(); onChanged && onChanged(); }
     else setMsg({ kind: "error", text: res.error || "Could not update the application." });
   };
 
@@ -232,6 +235,7 @@ function ApplicantReview({ id, onBack, onChanged }) {
             : "Select (send the final offer)")}>Select</button>
           <button className="btn btn-ghost" disabled={busy || !canRetest} onClick={retest}>Allow retest</button>
         </div>
+        {can("select") && <div style={{ marginTop: 10 }}><BonusToggle bonus={bonus} setBonus={setBonus} disabled={busy} /></div>}
 
         <h3 style={{ margin: "22px 0 12px" }}>Interview</h3>
         <div className="admin-form-grid admin-form-grid--2">
@@ -405,6 +409,22 @@ const BULK = {
   reject: { label: "Reject", from: ["submitted", "shortlisted", "interview_scheduled"], done: "rejected" },
 };
 const BULK_SLICE = 25; // the most the server takes per request
+
+// Optional wallet credit added when selecting (server: utils/wallet.js grantSelectionBonus).
+const BONUS_DEFAULT = 300;
+const bonusValue = (b) => (b.on ? Number(b.rupees) : 0);
+const bonusValid = (b) => !b.on || (Number.isInteger(Number(b.rupees)) && Number(b.rupees) > 0 && Number(b.rupees) <= 100000);
+function BonusToggle({ bonus, setBonus, disabled, each }) {
+  return (
+    <label className="check-row" style={{ margin: 0 }}>
+      <input type="checkbox" checked={bonus.on} disabled={disabled} onChange={(e) => setBonus({ ...bonus, on: e.target.checked })} />
+      <span>With Select, add ₹
+        <input type="number" min={1} max={100000} step={1} value={bonus.rupees} disabled={disabled || !bonus.on} aria-label="Bonus credit in rupees"
+          onChange={(e) => setBonus({ ...bonus, rupees: e.target.value })} style={{ width: 80, margin: "0 4px", padding: "2px 6px", background: "transparent", color: "inherit", border: "1px solid var(--border, rgba(127,127,127,.45))", borderRadius: 6, font: "inherit" }} />
+        bonus credit to {each ? "each one's" : "their"} wallet</span>
+    </label>
+  );
+}
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 export default function AdminApplicants() {
@@ -426,6 +446,7 @@ export default function AdminApplicants() {
   const [notice, setNotice] = useState({ kind: "", text: "" });
   const [ticked, setTicked] = useState(() => new Set());
   const [bulk, setBulk] = useState(null); // { action, done, total } while a bulk decision runs
+  const [bonus, setBonus] = useState({ on: false, rupees: BONUS_DEFAULT });
 
   const filters = { q, status, openingId };
   const load = async (f) => {
@@ -460,6 +481,8 @@ export default function AdminApplicants() {
   const decide = async (action) => {
     const list = canBulk(action);
     if (bulk || !list.length) return;
+    const give = action === "select" ? bonusValue(bonus) : 0;
+    if (action === "select" && !bonusValid(bonus)) { setNotice({ kind: "error", text: "Enter the bonus as a whole number of rupees (up to ₹1,00,000), or untick it." }); return; }
     const skipped = picked.length - list.length;
     const roles = [...new Set(list.map((a) => a.opening?.title || "a role"))];
     const early = action === "select" ? list.filter((a) => a.status === "submitted" && a.opening?.audience !== "free").length : 0;
@@ -469,6 +492,7 @@ export default function AdminApplicants() {
       "Each one is emailed and notified on their dashboard straight away. This can't be undone for everyone at once.",
       early ? `${early} ${early === 1 ? "has" : "have"} only taken the test: they are selected without a shortlist or interview.` : "",
       full.length ? `All positions are already filled for: ${full.join(", ")}.` : "",
+      give ? `₹${give} bonus credit is added to each selected applicant's wallet (₹${(give * list.length).toLocaleString("en-IN")} in all).` : "",
       skipped ? `${plural(skipped, "other ticked applicant")} will be skipped: their status doesn't allow this.` : "",
     ].filter(Boolean);
     if (!window.confirm(lines.join("\n\n"))) return;
@@ -476,19 +500,21 @@ export default function AdminApplicants() {
     setNotice({ kind: "", text: "" });
     const ids = list.map((a) => a._id);
     let done = 0;
+    let credited = 0;
     let error = "";
     for (let i = 0; i < ids.length; i += BULK_SLICE) {
       setBulk({ action, done: i, total: ids.length });
-      const res = await adminBulkJobApplicationStatus(ids.slice(i, i + BULK_SLICE), action);
+      const res = await adminBulkJobApplicationStatus(ids.slice(i, i + BULK_SLICE), action, give ? { bonusRupees: give } : {});
       if (!res.ok) { error = res.error || "Could not update the applications."; break; }
       done += res.done.length;
+      credited += res.done.filter((d) => d.bonus).length;
     }
     setBulk(null);
     setTicked(new Set());
     const left = ids.length - done;
     setNotice(error
       ? { kind: "error", text: `${error} ${done} of ${ids.length} were ${BULK[action].done} before it stopped; the list below is up to date.` }
-      : { kind: "ok", text: `${plural(done, "applicant")} ${BULK[action].done} and notified.${left ? ` ${left} had already changed and ${left === 1 ? "was" : "were"} left alone.` : ""}` });
+      : { kind: "ok", text: `${plural(done, "applicant")} ${BULK[action].done} and notified.${credited ? ` ₹${give} bonus credit added to ${credited === 1 ? "1 wallet" : `${credited} wallets`}.` : ""}${left ? ` ${left} had already changed and ${left === 1 ? "was" : "were"} left alone.` : ""}` });
     load(filters);
   };
 
@@ -611,6 +637,7 @@ export default function AdminApplicants() {
                     </button>
                   );
                 })}
+                {canBulk("select").length > 0 && <BonusToggle bonus={bonus} setBonus={setBonus} disabled={!!bulk} each />}
                 {picked.length > 0 && (
                   <button className="btn btn-ghost admin-danger" disabled={!!bulk} onClick={removeTicked}>
                     {bulk && bulk.action === "delete" ? `Deleting… ${bulk.done} of ${bulk.total}` : `Delete (${picked.length})`}

@@ -1293,6 +1293,41 @@ describe("deciding many applications at once (admin)", () => {
     expect(mailer.sendApplicationStatusEmail).toHaveBeenCalledTimes(1);
   });
 
+  it("can add a bonus to each selected candidate's wallet — once per application, and only when selecting", async () => {
+    mailer.sendWalletCreditEmail.mockClear();
+    const credit = async (u) => (await prisma.creditEntry.aggregate({ where: { userId: u.userId }, _sum: { amount: true } }))._sum.amount || 0;
+    const [one, two, pending, rejectMe] = await Promise.all(["submitted", "shortlisted", "test_pending", "submitted"].map(applicant));
+    const res = await bulk({ action: "select", ids: [one.id, two.id, pending.id], bonusRupees: 300 });
+    expect(res.body.done).toEqual([{ _id: one.id, status: "selected", bonus: 300 }, { _id: two.id, status: "selected", bonus: 300 }]);
+    expect([await credit(one), await credit(two), await credit(pending)]).toEqual([30000, 30000, 0]);
+    const entry = await prisma.creditEntry.findUnique({ where: { id: `selection_${one.id}` } });
+    expect(entry).toMatchObject({ kind: "adjustment", note: "Bonus for being selected: Bulk Role", expiresAt: null });
+    expect(mailer.sendWalletCreditEmail.mock.calls.map((c) => [c[0].to, c[0].amount]).sort()).toEqual([[one.email, 300], [two.email, 300]].sort());
+    // Selected again (after being moved back), it isn't paid twice.
+    await prisma.jobApplication.update({ where: { id: one.id }, data: { status: "submitted" } });
+    expect((await bulk({ action: "select", ids: [one.id], bonusRupees: 300 })).body.done).toEqual([{ _id: one.id, status: "selected" }]);
+    expect(await credit(one)).toBe(30000);
+    // Only with select; a bad amount changes nothing.
+    expect((await bulk({ action: "reject", ids: [rejectMe.id], bonusRupees: 300 })).body.done).toEqual([{ _id: rejectMe.id, status: "not_shortlisted" }]);
+    expect(await credit(rejectMe)).toBe(0);
+    const fresh = await applicant("submitted");
+    for (const bonusRupees of [-5, 1.5, "300", 100001]) expect((await bulk({ action: "select", ids: [fresh.id], bonusRupees })).status).toBe(400);
+    expect(await statusOf(fresh.id)).toBe("submitted");
+  });
+
+  it("the single Select can add the bonus too", async () => {
+    const a = await applicant("shortlisted");
+    const res = await asAdmin(request(app).post(`/api/admin/job-applications/${a.id}/status`)).send({ action: "select", bonusRupees: 300 });
+    expect(res.status).toBe(200);
+    expect(res.body.bonus).toBe(300);
+    expect((await prisma.creditEntry.findUnique({ where: { id: `selection_${a.id}` } })).amount).toBe(30000);
+    const b = await applicant("shortlisted");
+    expect((await asAdmin(request(app).post(`/api/admin/job-applications/${b.id}/status`)).send({ action: "select", bonusRupees: 0.5 })).status).toBe(400);
+    expect(await statusOf(b.id)).toBe("shortlisted");
+    expect((await asAdmin(request(app).post(`/api/admin/job-applications/${b.id}/status`)).send({ action: "select" })).body.bonus).toBeUndefined();
+    expect(await prisma.creditEntry.count({ where: { userId: b.userId } })).toBe(0);
+  });
+
   it("deletes applications for good — test, photos and CV too — but not the account, a payment or a running test", async () => {
     const del = (ids) => asAdmin(request(app).post("/api/admin/job-applications/bulk-delete")).send({ ids });
     const storage = require("../src/utils/proctorStorage");
