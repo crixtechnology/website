@@ -10,7 +10,7 @@ import { useDebouncedLoad } from "../../hooks/useDebouncedLoad.js";
 import { tierLabel } from "../../utils/tiers.js";
 import { phoneError } from "../../utils/phone.js";
 import PhoneInput from "../../components/PhoneInput.jsx";
-import { CopyButton } from "../../components/ui.jsx";
+import { ConfirmBox, CopyButton } from "../../components/ui.jsx";
 import WalletPanel from "../../components/WalletPanel.jsx";
 
 const BULK_SLICE = 25; // the most the server takes per request
@@ -57,6 +57,7 @@ export default function AdminUsers() {
   const [granting, setGranting] = useState(false);
   const [ticked, setTicked] = useState(() => new Set());
   const [bulk, setBulk] = useState(null); // { action, done, total } while a bulk action runs
+  const [asking, setAsking] = useState(null); // { ids, names } while the delete confirm box is open
   const [credit, setCredit] = useState("300"); // rupees for "Add credit"
   const [notice, setNotice] = useState({ kind: "", text: "" });
 
@@ -178,14 +179,18 @@ Only do this after confirming it's really them (WhatsApp or phone). Their curren
   const picked = deletable.filter((u) => ticked.has(u._id));
   const tick = (id, on) => setTicked((t) => { const n = new Set(t); if (on) n.add(id); else n.delete(id); return n; });
 
-  const removeTicked = async () => {
+  // Asks in the page, not with window.confirm: some browsers (embedded ones)
+  // hide that dialog and answer Cancel. The ids are fixed when the box opens.
+  const askRemoveTicked = () => {
     if (bulk || !picked.length) return;
-    const ids = picked.map((u) => u._id);
     const names = picked.slice(0, 5).map((u) => u.name || u.email).join(", ");
-    if (!window.confirm([
-      `Delete ${plural(ids.length, "account")} for good? (${names}${ids.length > 5 ? ", …" : ""})`,
-      "Each one's profile, course access, wallet credit, referral earnings, applications, tests and messages are deleted. Payments and receipts are kept, as tax law requires. Nobody is emailed. This can't be undone.",
-    ].join("\n\n"))) return;
+    setAsking({ ids: picked.map((u) => u._id), names: `${names}${picked.length > 5 ? ", …" : ""}` });
+  };
+
+  const removeTicked = async () => {
+    if (bulk || !asking) return;
+    const { ids } = asking;
+    setAsking(null);
     setNotice({ kind: "", text: "" });
     let done = 0;
     let error = "";
@@ -257,6 +262,14 @@ Only do this after confirming it's really them (WhatsApp or phone). Their curren
         {error && <p className="form-error">{error}</p>}
         {notice.text && <p className={notice.kind === "ok" ? "ref-ok" : "form-error"} role="status">{notice.text}</p>}
 
+        {asking && (
+          <ConfirmBox title={`Delete ${plural(asking.ids.length, "account")} for good?`}
+            confirmLabel={`Delete ${plural(asking.ids.length, "account")}`} onConfirm={removeTicked} onCancel={() => setAsking(null)}>
+            <p>{asking.names}</p>
+            <p>Each one's profile, course access, wallet credit, referral earnings, applications, tests and messages are deleted. Payments and receipts are kept, as tax law requires. Nobody is emailed. This can't be undone.</p>
+          </ConfirmBox>
+        )}
+
         <div className={`admin-split${selectedId ? " has-detail" : ""}`}>
           {loading ? (
             <p style={{ color: "var(--muted)" }}>Loading...</p>
@@ -282,7 +295,7 @@ Only do this after confirming it's really them (WhatsApp or phone). Their curren
                           {bulk && bulk.action === "credit" ? `Adding… ${bulk.done} of ${bulk.total}` : `Add credit (${picked.length})`}
                         </button>
                       </span>
-                      <button type="button" className="btn btn-ghost admin-danger" disabled={!!bulk} onClick={removeTicked}>
+                      <button type="button" className="btn btn-ghost admin-danger" disabled={!!bulk} onClick={askRemoveTicked}>
                         {bulk && bulk.action === "delete" ? `Deleting… ${bulk.done} of ${bulk.total}` : `Delete (${picked.length})`}
                       </button>
                     </>
