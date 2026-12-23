@@ -36,6 +36,8 @@ async function openUsers(users) {
 }
 const boxes = () => [...container.querySelectorAll("input[type=checkbox]")]; // [0] is "select all"
 const button = (start) => [...container.querySelectorAll("button")].find((b) => b.textContent.startsWith(start));
+const box = () => document.querySelector("[role=alertdialog]");
+const inBox = (start) => [...box().querySelectorAll("button")].find((b) => b.textContent.startsWith(start));
 const click = (el) => act(async () => { el.click(); });
 
 it("ticks only student accounts, and deletes them after a warning that payments are kept", async () => {
@@ -45,17 +47,26 @@ it("ticks only student accounts, and deletes them after a warning that payments 
   api.adminBulkDeleteUsers.mockResolvedValue({ ok: true, done: [{ _id: "u1" }], skipped: [{ _id: "u2", reason: "withdrawal being paid" }] });
   await click(boxes()[0]);
   await click(button("Delete ("));
-  expect(window.confirm.mock.calls[0][0]).toMatch(/Delete 2 accounts for good\? \(Asha, Ravi\).*Payments and receipts are kept.*Nobody is emailed/s);
+  expect(api.adminBulkDeleteUsers).not.toHaveBeenCalled(); // not before the answer
+  expect(box().textContent).toMatch(/Delete 2 accounts for good\?.*Asha, Ravi.*Payments and receipts are kept.*Nobody is emailed/s);
+  await click(inBox("Delete 2 accounts"));
+  expect(window.confirm).not.toHaveBeenCalled(); // embedded browsers answer that one with Cancel
+  expect(box()).toBeNull();
   expect(api.adminBulkDeleteUsers).toHaveBeenCalledWith(["u1", "u2"]);
   expect(container.textContent).toContain("1 account deleted. 1 skipped: a referral withdrawal is still being paid to them.");
   expect(api.adminGetUser).not.toHaveBeenCalled(); // ticking doesn't open the account
 });
 
 it("deletes nothing when the admin cancels", async () => {
-  window.confirm = jest.fn(() => false);
   await openUsers([user("u1", "Asha")]);
   await click(boxes()[1]);
   await click(button("Delete ("));
+  expect(document.activeElement).toBe(inBox("Cancel")); // a stray Enter cancels
+  await click(inBox("Cancel"));
+  expect(box()).toBeNull();
+  await click(button("Delete ("));
+  await act(async () => { inBox("Cancel").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+  expect(box()).toBeNull();
   expect(api.adminBulkDeleteUsers).not.toHaveBeenCalled();
 });
 
@@ -64,6 +75,7 @@ it("sends a long list in slices of 25", async () => {
   api.adminBulkDeleteUsers.mockImplementation(async (ids) => ({ ok: true, done: ids.map((_id) => ({ _id })), skipped: [] }));
   await click(boxes()[0]);
   await click(button("Delete ("));
+  await click(inBox("Delete 30 accounts"));
   expect(api.adminBulkDeleteUsers.mock.calls.map((c) => c[0].length)).toEqual([25, 5]);
   expect(container.textContent).toContain("30 accounts deleted.");
 });

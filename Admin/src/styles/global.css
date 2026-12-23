@@ -350,6 +350,12 @@ footer{border-top:1px solid var(--line);padding:44px 0 96px;margin-top:40px}
 .admin-form-grid--2{grid-template-columns:repeat(2,minmax(0,1fr))}
 @media(max-width:480px){.admin-form-grid--2{grid-template-columns:minmax(0,1fr)}}
 .admin-actions{display:flex;flex-wrap:wrap;gap:12px}
+/* ConfirmBox (components/ui.jsx) */
+.confirm-back{position:fixed;inset:0;z-index:1000;display:grid;place-items:center;padding:16px;background:rgba(0,0,0,.65);overflow-y:auto}
+.confirm-box{width:100%;max-width:480px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:24px;outline:none}
+.confirm-box h3{margin:0 0 12px}
+.confirm-box p{margin:0 0 12px;color:var(--muted);font-size:.92rem;line-height:1.6}
+.confirm-box .admin-actions{justify-content:flex-end;margin-top:20px}
 /* Long unbroken strings (emails, URLs, pasted text) wrap instead of pushing the layout wider. */
 p,li,td,h1,h2,h3,h4,.admin-row-meta{overflow-wrap:break-word}
 .admin-row>*{min-width:0}
