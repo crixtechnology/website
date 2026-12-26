@@ -321,7 +321,8 @@ export function TrainingInternship() {
           )}
           <p className="section-lede" style={{ marginTop: 28 }}>
             Training is paid, not free — each program shows its training fee. Every program includes an offer letter, a training certificate and an LOR; a stipend,
-            joining kit or LinkedIn recognition comes only with programs that include one. Looking for a free one? See <Link to="/free-internships">Free Internships</Link>.
+            joining kit or LinkedIn recognition comes only with programs that include one.
+            {/* FREE-INTERNSHIP OFF: Looking for a free one? See <Link to="/free-internships">Free Internships</Link>. */}
           </p>
           <TrainingContact />
         </div>
@@ -976,7 +977,7 @@ export function Contact() {
               <FieldError id="c-phone-err">{invalid("c-phone") && errors["c-phone"]}</FieldError></div>
             <div className="field"><label htmlFor="c-interest">I'm interested in</label>
               <select id="c-interest" name="interest" value={form.interest} onChange={set("interest")}>
-                <option>Training + Internship</option><option>Free Internship</option><option>IT Services</option><option>Other</option>
+                <option>Training + Internship</option>{/* FREE-INTERNSHIP OFF: <option>Free Internship</option> */}<option>IT Services</option><option>Other</option>
               </select></div>
             <div className="field"><label htmlFor="c-message">Message</label>
               <textarea id="c-message" name="message" rows="4" value={form.message} onChange={set("message")} placeholder="College & semester, or your project details..."

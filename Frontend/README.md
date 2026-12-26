@@ -14,7 +14,7 @@ Frontend ko backend se connect karne ke liye, is folder mein `.env`:
 
 ## Pages
 Public: `/` · `/training-internship` · `/programs/:slug` · `/services` · `/about` ·
-`/careers` · `/free-internships` · `/contact` · `/privacy-policy` ·
+`/careers` · `/free-internships` (hidden for now) · `/contact` · `/privacy-policy` ·
 `/terms-of-service` · `/client-terms`
 
 Student (login needed): `/dashboard` · `/profile` · `/learn/:slug` · `/test/:applicationId`

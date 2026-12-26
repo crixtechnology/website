@@ -39,7 +39,8 @@ const ROUTE_LOADERS = {
   "/test/": () => import("./pages/student/AptitudeTest.jsx"),
   // Public, but its code (application, payment, the test's rules) is only needed there.
   "/careers": () => import("./pages/Careers.jsx"),
-  "/free-internships": () => import("./pages/FreeInternships.jsx"),
+  // FREE-INTERNSHIP OFF:
+  // "/free-internships": () => import("./pages/FreeInternships.jsx"),
   // Checking an offer letter / certificate (pages/Documents.jsx).
   "/verify": () => import("./pages/Documents.jsx"),
 };
@@ -50,7 +51,8 @@ const Learn = lazy(ROUTE_LOADERS["/learn/"]);
 const Profile = lazy(ROUTE_LOADERS["/profile"]);
 const AptitudeTest = lazy(ROUTE_LOADERS["/test/"]);
 const Careers = lazy(ROUTE_LOADERS["/careers"]);
-const FreeInternships = lazy(ROUTE_LOADERS["/free-internships"]);
+// FREE-INTERNSHIP OFF:
+// const FreeInternships = lazy(ROUTE_LOADERS["/free-internships"]);
 const VerifyDocument = lazy(() => ROUTE_LOADERS["/verify"]().then((m) => ({ default: m.VerifyDocument })));
 
 
@@ -215,8 +217,11 @@ export default function App() {
             <Route path="/services" element={<Services />} />
             <Route path="/about" element={<About />} />
             <Route path="/careers" element={<Careers />} />
+            {/* FREE-INTERNSHIP OFF (the page is hidden for now; its old addresses go to Training + Internship):
             <Route path="/free-internships" element={<FreeInternships />} />
-            <Route path="/bca-internships" element={<Navigate to="/free-internships" replace />} />
+            <Route path="/bca-internships" element={<Navigate to="/free-internships" replace />} /> */}
+            <Route path="/free-internships" element={<Navigate to="/training-internship" replace />} />
+            <Route path="/bca-internships" element={<Navigate to="/training-internship" replace />} />
             {/* Offer letters & certificates: anyone checks one by its code, QR code or PDF. */}
             <Route path="/verify" element={<VerifyDocument />} />
             <Route path="/verify/:code" element={<VerifyDocument />} />

@@ -1,5 +1,7 @@
 # Free internship roles: how to change them
 
+> **Hidden since 26 December 2026.** Nothing on the site links to or mentions the page, and its address goes to Training + Internship. The page and its data are still in the code, not loaded. To bring it back, search `Frontend` for `FREE-INTERNSHIP OFF` and restore each commented part; `vercel.json` can't hold comments, so there set `/bca-internships` back to `/free-internships` (permanent), remove the `/free-internships` redirect, and add `free-internships` to the page rewrite. The search entry for `seo.json` is kept in `scripts/prerender-meta.js`.
+
 The Free Internship page (`/free-internships`) is a **static page**. Its roles and the Google Form link are written in the website's code, in one file:
 
 **`Frontend/src/data/freeInternships.json`**

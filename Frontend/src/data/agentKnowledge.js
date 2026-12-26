@@ -97,7 +97,7 @@ export function programAnswer(p, n, loggedIn = false, bonus = null) {
     ? `${p.title} is a BCA Special program: 120 hours of training, completed within 60 days of its start.`
     : dur ? `${p.title} runs for ${dur}.` : `The length of ${p.title} is on its page.`);
   if (asked(n, "start")) facts.push(starts ? `The next batch is expected to start ${starts} — we confirm the exact start after you enroll.` : "We confirm the batch start after you enroll.");
-  if (asked(n, "test")) facts.push("There's no aptitude test for Training + Internship — you enroll online by paying the training fee, and that confirms your seat. Aptitude tests are only for Free Internship and Careers roles.");
+  if (asked(n, "test")) facts.push(/* FREE-INTERNSHIP OFF: "…Aptitude tests are only for Free Internship and Careers roles." */ "There's no aptitude test for Training + Internship — you enroll online by paying the training fee, and that confirms your seat. Aptitude tests are only for Careers roles.");
   if (asked(n, "certificate")) {
     facts.push(kind(p) === "internship"
       ? "Yes — every program includes an offer letter, and a training certificate and Letter of Recommendation when you complete it."
@@ -129,18 +129,25 @@ export function programAnswer(p, n, loggedIn = false, bonus = null) {
 export function roleAnswer(o, n) {
   const facts = [];
   const test = o.test || {};
-  const free = o.audience === "free";
+  // FREE-INTERNSHIP OFF:
+  // const free = o.audience === "free";
   if (asked(n, "stipend") && o.stipend) facts.push(`Stipend: ${o.stipend}.`);
   if (asked(n, "duration") && o.duration) facts.push(`Duration: ${o.duration}.`);
   if (asked(n, "mode") && o.mode) facts.push(`Mode: ${o.mode}.`);
-  if (asked(n, "start") && o.startsOn) facts.push(`Expected to start: ${o.startsOn}${free ? " — the exact date comes with your offer letter" : ""}.`);
+  // FREE-INTERNSHIP OFF:
+  // if (asked(n, "start") && o.startsOn) facts.push(`Expected to start: ${o.startsOn}${free ? " — the exact date comes with your offer letter" : ""}.`);
+  if (asked(n, "start") && o.startsOn) facts.push(`Expected to start: ${o.startsOn}.`);
   if (asked(n, "eligibility")) facts.push(`Eligibility: ${[o.experience, ...(o.eligibility || [])].filter(Boolean).join("; ") || "freshers are welcome"}.`);
   if (asked(n, "test")) {
-    facts.push(free
-      ? "Aptitude test: after you apply through our form, our team emails you how and when to take it. Candidates who do well are invited to an interview."
-      : `Aptitude test: ${test.questions ? `${test.questions} questions` : "multiple-choice questions"}${test.durationMinutes ? ` in ${test.durationMinutes} minutes` : ""}, with no negative marking.`);
+    // FREE-INTERNSHIP OFF:
+    // facts.push(free
+      // ? "Aptitude test: after you apply through our form, our team emails you how and when to take it. Candidates who do well are invited to an interview."
+      // : `Aptitude
+    facts.push(`Aptitude test: ${test.questions ? `${test.questions} questions` : "multiple-choice questions"}${test.durationMinutes ? ` in ${test.durationMinutes} minutes` : ""}, with no negative marking.`);
   }
-  if (asked(n, "price")) facts.push(free ? "This internship is free — no fee to apply, for the test or for the internship." : "This role is free to apply for — there's no registration or test fee.");
+  // FREE-INTERNSHIP OFF:
+  // if (asked(n, "price")) facts.push(free ? "This internship is free — no fee to apply, for the test or for the internship." : "This role is free to apply for — there's no registration or test fee.");
+  if (asked(n, "price")) facts.push("This role is free to apply for — there's no registration or test fee.");
   if (!facts.length) {
     facts.push([
       `${o.title}${o.summary ? ` — ${o.summary}` : ""}`,
@@ -149,11 +156,15 @@ export function roleAnswer(o, n) {
   }
   return {
     text: facts.join("\n"),
-    links: [free ? { to: "/free-internships", label: "See the internship & apply" } : { to: "/careers", label: "See the role & apply" }],
+    // FREE-INTERNSHIP OFF:
+    // links: [free ? { to: "/free-internships", label: "See the internship & apply" } : { to: "/careers", label: "See the role & apply" }],
+    links: [{ to: "/careers", label: "See the role & apply" }],
     chips: [
       { label: "About the test", say: `aptitude test for ${o.title}` },
       { label: "Am I eligible?", say: `eligibility for ${o.title}` },
-      { label: "How do I apply?", say: free ? "How do I apply for a free internship?" : "How do I apply for a role?" },
+      // FREE-INTERNSHIP OFF:
+      // { label: "How do I apply?", say: free ? "How do I apply for a free internship?" : "How do I apply for a role?" },
+      { label: "How do I apply?", say: "How do I apply for a role?" },
     ],
   };
 }

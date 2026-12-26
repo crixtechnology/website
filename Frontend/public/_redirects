@@ -12,7 +12,10 @@
 /courses           /training-internship  301
 /payment           /training-internship  301
 /ambassador        /                     301
-/bca-internships   /free-internships     301
+# FREE-INTERNSHIP OFF: /bca-internships   /free-internships     301
+# (302, not 301: browsers remember a 301, which would keep the page hidden after it is back.)
+/free-internships  /training-internship  302
+/bca-internships   /training-internship  302
 /terms            /terms-of-service     301
 /privacy          /privacy-policy       301
 # "My documents" was folded into the Verify page.
