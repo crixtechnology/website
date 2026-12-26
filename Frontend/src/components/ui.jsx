@@ -2547,7 +2547,8 @@ function ThemeToggle() {
 // panel in the mobile menu.
 const PROGRAM_MENU = [
   { to: "/training-internship", label: "Training + Internship", desc: "Paid training · offer letter, certificate + LOR" },
-  { to: "/free-internships", label: "Free Internship", desc: "Free to apply · aptitude test · interview" },
+  // FREE-INTERNSHIP OFF:
+  // { to: "/free-internships", label: "Free Internship", desc: "Free to apply · aptitude test · interview" },
 ];
 const isProgramPath = (pathname) => PROGRAM_MENU.some((m) => m.to === pathname);
 const NAV_MOBILE = "(max-width:1100px)";
@@ -2875,7 +2876,8 @@ const FOOT_COLS = [
     links: [
       ["Training + Internship", "/training-internship"],
       ["How you're assessed", "/training-internship#selection"],
-      ["Free Internship", "/free-internships"],
+      // FREE-INTERNSHIP OFF:
+      // ["Free Internship", "/free-internships"],
       ["Verify a certificate", "/verify"],
       ["Student support", "/contact"],
     ],

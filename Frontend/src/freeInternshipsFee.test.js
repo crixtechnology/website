@@ -23,7 +23,10 @@ describe("no test or processing fee", () => {
     expect(freeSteps.map((s) => s.title)).toEqual(["Pick a role", "Fill in the form", "Take the aptitude test", "Interview"]);
     // The old on-site steps and the 7-day promise are gone.
     expect(text).not.toMatch(/within \d+ days|Sign up|My Dashboard|unlocks/i);
-    expect(JSON.stringify(legal.terms)).toMatch(/which is a Google Form/);
+    // FREE-INTERNSHIP OFF:
+    // expect(JSON.stringify(legal.terms)).toMatch(/which is a Google Form/);
+    // While the page is hidden, the legal pages don't mention it.
+    expect(JSON.stringify(legal)).not.toMatch(/free internship/i);
   });
 
   it("quotes no fee in the careers terms, hiring steps or rules document", () => {

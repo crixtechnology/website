@@ -8,14 +8,15 @@
     { "source": "/courses", "destination": "/training-internship", "permanent": true },
     { "source": "/payment", "destination": "/training-internship", "permanent": true },
     { "source": "/ambassador", "destination": "/", "permanent": true },
-    { "source": "/bca-internships", "destination": "/free-internships", "permanent": true },
+    { "source": "/free-internships", "destination": "/training-internship", "permanent": false },
+    { "source": "/bca-internships", "destination": "/training-internship", "permanent": false },
     { "source": "/terms", "destination": "/terms-of-service", "permanent": true },
     { "source": "/privacy", "destination": "/privacy-policy", "permanent": true },
     { "source": "/my-documents", "destination": "/verify", "permanent": true }
   ],
   "rewrites": [
     { "source": "/", "destination": "/index.html" },
-    { "source": "/:page(training-internship|free-internships|services|about|contact|careers|verify|privacy-policy|terms-of-service|client-terms)", "destination": "/:page/index.html" },
+    { "source": "/:page(training-internship|services|about|contact|careers|verify|privacy-policy|terms-of-service|client-terms)", "destination": "/:page/index.html" },
     { "source": "/(.*)", "destination": "/app.html" }
   ],
   "headers": [
