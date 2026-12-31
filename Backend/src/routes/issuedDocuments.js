@@ -242,7 +242,8 @@ router.post("/admin/documents", requireAdmin, async (req, res, next) => {
 });
 
 // A certificate for the intern of an offer letter: their details are copied,
-// the admin can adjust the end date, issue date and key areas.
+// the admin can adjust the end date, issue date and key areas. The mode is not
+// copied: it is printed only when chosen for this document.
 router.post("/admin/documents/:id/certificate", requireAdmin, async (req, res, next) => {
   try {
     const offer = await prisma.issuedDocument.findUnique({ where: { id: req.params.id }, select: docs.ADMIN_SELECT });
@@ -257,7 +258,7 @@ router.post("/admin/documents/:id/certificate", requireAdmin, async (req, res, n
       enrollmentNumber: offer.enrollmentNumber,
       domain: offer.domain,
       position: offer.position,
-      mode: offer.mode,
+      mode: text(b.mode),
       startDate: docs.isoDate(offer.startDate),
       endDate: text(b.endDate) || docs.isoDate(offer.endDate),
       durationLabel: text(b.durationLabel) || (text(b.endDate) ? "" : offer.durationLabel),
@@ -287,7 +288,7 @@ router.post("/admin/documents/:id/lor", requireAdmin, async (req, res, next) => 
       enrollmentNumber: cert.enrollmentNumber,
       domain: cert.domain,
       position: cert.position,
-      mode: cert.mode,
+      mode: text(b.mode), // not copied from the certificate, as above
       startDate: docs.isoDate(cert.startDate),
       endDate: docs.isoDate(cert.endDate),
       durationLabel: cert.durationLabel,
@@ -436,7 +437,8 @@ router.post("/admin/documents/zip", requireAdmin, async (req, res, next) => {
 // Body: the file. Query: options = JSON { type, commit, issueDate, mode, from, to }.
 // Columns (any order, header names matched loosely): Name, Email, College,
 // Enrollment No., Domain, Position, Start Date, End Date, Duration, Mode,
-// Stipend, Key Areas.
+// Stipend, Key Areas. options.mode: "" = don't mention it (a Mode column is
+// ignored), one of docs.MODES for every row, or "sheet" = each row's Mode column.
 const COLUMNS = {
   recipientName: ["name", "fullname", "studentname", "candidatename", "internname"],
   recipientEmail: ["email", "emailid", "emailaddress", "mail", "mailid"],
@@ -477,13 +479,16 @@ function columnsOf(header) {
   return cols;
 }
 
+const MODE_FROM_SHEET = "sheet";
 function parseBulkOptions(raw) {
   let o = {};
   try { o = raw ? JSON.parse(raw) : {}; } catch (e) { return { error: "Bad options." }; }
   if (!docs.TYPES.includes(o.type)) return { error: "Choose offer letters, certificates or Letters of Recommendation." };
+  const mode = text(o.mode);
+  if (mode && mode !== MODE_FROM_SHEET && !docs.MODES.includes(mode)) return { error: `Mode must be one of: ${docs.MODES.join(", ")}.` };
   const from = Number.isInteger(o.from) && o.from >= 0 ? o.from : 0;
   const to = Number.isInteger(o.to) && o.to > from ? o.to : MAX_SHEET_ROWS;
-  return { type: o.type, commit: o.commit === true, issueDate: text(o.issueDate), mode: text(o.mode), templateId: text(o.templateId), sendEmail: o.sendEmail !== false, withLor: o.withLor !== false, lorTemplateId: text(o.lorTemplateId), from, to };
+  return { type: o.type, commit: o.commit === true, issueDate: text(o.issueDate), mode, templateId: text(o.templateId), sendEmail: o.sendEmail !== false, withLor: o.withLor !== false, lorTemplateId: text(o.lorTemplateId), from, to };
 }
 
 router.post(
@@ -511,15 +516,17 @@ router.post(
         return res.status(400).json({ ok: false, error: `The sheet has no ${missing.map((m) => names[m]).join(", ")} column.` });
       }
 
+      if (opts.mode !== MODE_FROM_SHEET) delete cols.mode;
+      else if (cols.mode === undefined) return res.status(400).json({ ok: false, error: "The sheet has no Mode column. Add one, or choose a mode for everyone." });
+
       const seen = new Map();
       const checked = [];
       for (const cells of rows.slice(1)) {
-        const input = { type: opts.type, issueDate: opts.issueDate, mode: opts.mode, templateId: opts.templateId, lorTemplateId: opts.lorTemplateId };
+        const input = { type: opts.type, issueDate: opts.issueDate, mode: opts.mode === MODE_FROM_SHEET ? "" : opts.mode, templateId: opts.templateId, lorTemplateId: opts.lorTemplateId };
         for (const [field, at] of Object.entries(cols)) {
           const v = cells[at] || "";
           if (v) input[field] = v;
         }
-        if (!input.mode) input.mode = docs.MODES[0];
         const { value, errors } = docs.validateInput(input);
         const problems = [...errors];
         if (!errors.length) {
@@ -535,7 +542,7 @@ router.post(
           problems,
           preview: {
             name: value.recipientName, email: value.recipientEmail, college: value.college, domain: value.domain,
-            startDate: docs.isoDate(value.startDate), endDate: docs.isoDate(value.endDate), durationLabel: value.durationLabel,
+            startDate: docs.isoDate(value.startDate), endDate: docs.isoDate(value.endDate), durationLabel: value.durationLabel, mode: value.mode,
           },
         });
       }

@@ -35,11 +35,11 @@ const PLACEHOLDERS = {
   enrollment_no: "Enrollment number (empty if not given)",
   domain: "Domain, e.g. Web Development",
   position: "Position, e.g. Web Development Intern",
-  mode: "Online (Remote) / Offline (On-site) / Hybrid",
-  mode_word: "online / on-site / hybrid",
+  mode: "Online (Remote) / Offline (On-site) / Hybrid (empty unless a mode is chosen when issuing)",
+  mode_word: "online / on-site / hybrid (empty unless a mode is chosen when issuing)",
   duration: "e.g. 3 Months, 15 Days",
   a_duration: "e.g. a 3-month, an 8-week (empty without a duration)",
-  an_internship: "e.g. a 3-month online internship, or an online internship without a duration",
+  an_internship: "e.g. a 3-month online internship; without a duration or mode, those words are left out",
   start_date: "e.g. 15 December 2026",
   end_date: "Certificates and LORs only, e.g. 14 March 2027",
   issue_date: "The document's date",
@@ -60,8 +60,9 @@ const KINDS = ["offer_letter", "certificate", "lor"];
 const KIND_NAMES = { offer_letter: "offer letter", certificate: "certificate", lor: "Letter of Recommendation" };
 
 const BUILT_IN = {
-  // The built-in wording gives the position and the dates — on purpose no mode,
-  // duration or stipend (an offer letter: no end date either).
+  // The built-in wording gives the position and the dates — on purpose no
+  // duration or stipend (an offer letter: no end date either). The mode is
+  // there only when the admin chose one for this document.
   // The offer letter's terms are a short form of the website's Terms of Service
   // (Frontend/src/data/content.js, sections 4, 5, 11-15): keep the two in step.
   offer_letter: {
@@ -74,6 +75,7 @@ We are delighted to inform you that you have been selected for the position of *
 ## Internship Details:
 **Position:** {position}
 **Start Date:** {start_date}
+**Mode:** {mode}
 
 ## Internship Overview:
 This internship lets you work with our mentors on real projects, applying your knowledge to practical tasks, while gaining hands-on, industry-relevant experience.
@@ -120,6 +122,7 @@ We look forward to welcoming you to our team and wish you a successful learning 
 ## Internship Details:
 **Position:** {position}
 **Period:** {start_date} to {end_date}
+**Mode:** {mode}
 
 ## Key Areas Covered:
 {key_areas}
@@ -134,7 +137,7 @@ We congratulate them on this achievement and wish them continued success in thei
     keyAreas: DEFAULT_KEY_AREAS.join("\n"),
     body: `**To Whom It May Concern,**
 
-It is my pleasure to recommend **{name}**[college:, a student of **{college}**], who completed an internship as **{position}** at CRIX Technology, from **{start_date}** to **{end_date}**.
+It is my pleasure to recommend **{name}**[college:, a student of **{college}**], who completed an internship as **{position}** at CRIX Technology, from **{start_date}** to **{end_date}**.[mode: The mode of the internship was **{mode}**.]
 
 During the internship, {name} worked on real-world projects in **{domain}** under the guidance of our mentors, and consistently delivered work of a good standard.
 
@@ -243,6 +246,36 @@ function fillTemplate(template, values, docKeyAreas = "", onLost = null) {
   return { title: clean(template.title), body };
 }
 
+// Whether this document's text will say the mode (by any of the names that carry it).
+const MODE_NAMES = ["mode", "mode_word", "an_internship"];
+const MARK = "\u0001";
+function printsMode(template, values) {
+  const marked = { ...values, ...Object.fromEntries(MODE_NAMES.map((n) => [n, MARK])) };
+  return fillTemplate(template, marked).body.includes(MARK);
+}
+
+// A mode chosen when issuing is always printed. A template that doesn't mention
+// it gets it added: under its "**Position:** {position}" lines, else as a
+// sentence after the first paragraph that gives the details, else at the end.
+// Without a mode the template is returned as it is.
+function withMode(template, values) {
+  if (!clean(values.mode) || printsMode(template, values)) return template;
+  const lines = String(template.body || "").split("\n");
+  const sentence = `The mode of the internship ${template.type === "offer_letter" ? "is" : "was"} **{mode}**.`;
+  const options = [];
+  const label = /^\s*((?:[-•]\s+)?)\*\*[^*]+:\*\*.*\{[a-z_]+\}/i;
+  let at = lines.findIndex((l) => label.test(l));
+  if (at >= 0) {
+    while (at + 1 < lines.length && label.test(lines[at + 1])) at += 1;
+    options.push([...lines.slice(0, at + 1), `${label.exec(lines[at])[1]}**Mode:** {mode}`, ...lines.slice(at + 1)]);
+  }
+  const para = lines.findIndex((l) => !/^\s*(##|[-•]\s|\d{1,2}[.)]\s|\[(no\s+)?[a-z_]+\])/i.test(l) && /\{(position|domain|start_date)\}/i.test(l) && /[.!]\s*$/.test(l));
+  if (para >= 0) options.push(lines.map((l, i) => (i === para ? `${l.trimEnd()} ${sentence}` : l)));
+  options.push([...lines, "", sentence]);
+  // (A line can be left out when another of its details is empty.)
+  return options.map((o) => ({ ...template, body: o.join("\n") })).find((t) => printsMode(t, values));
+}
+
 const keyAreaList = (text) => String(text || "").split(/\r?\n/).map((s) => s.replace(/^[\s•\-*\d.)]+/, "").trim()).filter(Boolean);
 
 // ---------------------------------------------------------------------------
@@ -318,6 +351,6 @@ async function deleteTemplate(id) {
 
 module.exports = {
   KINDS, KIND_NAMES, PLACEHOLDERS, BUILT_IN, DEFAULT_KEY_AREAS, MAX_BODY,
-  validateTemplate, fillTemplate, keyAreaList, splitDomains,
+  validateTemplate, fillTemplate, withMode, keyAreaList, splitDomains,
   listTemplates, builtInView, pickTemplate, saveTemplate, deleteTemplate,
 };

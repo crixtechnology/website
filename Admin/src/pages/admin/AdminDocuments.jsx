@@ -22,7 +22,7 @@ const KIND_NAME = { offer_letter: "offer letter", certificate: "certificate", lo
 const lorNote = (res) => (res.lor ? ` with Letter of Recommendation ${res.lor.refNo}` : res.lorError ? ` (its Letter of Recommendation wasn't issued: ${res.lorError})` : "");
 const BLANK = {
   type: "offer_letter", templateId: "", recipientName: "", recipientEmail: "", college: "", enrollmentNumber: "", domain: "", position: "",
-  mode: "Online (Remote)", startDate: "", endDate: "", durationLabel: "", issueDate: "", stipend: "", keyAreas: "",
+  mode: "", startDate: "", endDate: "", durationLabel: "", issueDate: "", stipend: "", keyAreas: "",
 };
 // Rows issued per request — each one is drawn twice and emailed, so keep it short.
 const BATCH_ROWS = 10;
@@ -76,6 +76,19 @@ function Field({ label, children, hint }) {
       {isValidElement(only) ? cloneElement(only, { id }) : only}
       {hint && <p className="form-note" style={{ margin: "6px 0 0" }}>{hint}</p>}
     </div>
+  );
+}
+
+// Never preselected: a document mentions the mode only when one is chosen here.
+function ModePicker({ modes, value, onChange, label = "Mode", hint = "Printed on the document only if you choose one.", children }) {
+  return (
+    <Field label={label} hint={hint}>
+      <select value={value} onChange={(e) => onChange(e.target.value)}>
+        <option value="">Don't mention mode</option>
+        {modes.map((m) => <option key={m} value={m}>{m}</option>)}
+        {children}
+      </select>
+    </Field>
   );
 }
 
@@ -190,7 +203,7 @@ export default function AdminDocuments() {
           <BulkIssue modes={modes} templates={tpl && tpl.templates} onDone={(ids, count) => { flash(`Issued ${count} document${count === 1 ? "" : "s"}.`); reload(); }} onError={failed} onZip={downloadSelected} />
         )}
         {panel === "templates" && tpl && (
-          <TemplatesPanel data={tpl} onError={failed} onSaved={(msg) => { flash(msg); loadTemplates(); }} />
+          <TemplatesPanel data={tpl} modes={modes} onError={failed} onSaved={(msg) => { flash(msg); loadTemplates(); }} />
         )}
         {panel === "settings" && settings && (
           <SettingsPanel settings={settings} onChange={setSettings} onError={failed} onSaved={flash} />
@@ -244,7 +257,7 @@ export default function AdminDocuments() {
               </label>
               <div className="admin-list">
                 {list.documents.map((d) => (
-                  <DocumentRow key={d._id} doc={d} checked={selected.has(d._id)} templates={tpl && tpl.templates}
+                  <DocumentRow key={d._id} doc={d} checked={selected.has(d._id)} modes={modes} templates={tpl && tpl.templates}
                     hasCertificate={d.type === "offer_letter" && list.documents.some((x) => x.offerLetterId === d._id && x.status === "valid")}
                     hasLor={d.type === "certificate" && list.documents.some((x) => x.type === "lor" && x.status === "valid" && x.recipientEmail === d.recipientEmail && x.domain.toLowerCase() === d.domain.toLowerCase() && x.startDate === d.startDate)}
                     onCheck={(on) => setSelected((s) => { const n = new Set(s); if (on) n.add(d._id); else n.delete(d._id); return n; })}
@@ -259,13 +272,17 @@ export default function AdminDocuments() {
   );
 }
 
-function DocumentRow({ doc, checked, hasCertificate, hasLor, templates, onCheck, onDownload, onReload, onChanged, onError }) {
+function DocumentRow({ doc, checked, hasCertificate, hasLor, modes, templates, onCheck, onDownload, onReload, onChanged, onError }) {
   const [open, setOpen] = useState(""); // "" | "certificate" | "lor" | "revoke"
   const [busy, setBusy] = useState(false);
   // Issue date: the internship's end date once it has passed, otherwise today.
-  const [cert, setCert] = useState({ templateId: "", withLor: true, lorTemplateId: "", sendEmail: true, keyAreas: "", issueDate: doc.endDate && doc.endDate < todayIso() ? doc.endDate : todayIso(), endDate: doc.endDate });
+  const [cert, setCert] = useState({ templateId: "", withLor: true, lorTemplateId: "", sendEmail: true, keyAreas: "", mode: "", issueDate: doc.endDate && doc.endDate < todayIso() ? doc.endDate : todayIso(), endDate: doc.endDate });
   const [reason, setReason] = useState("");
   const [copied, setCopied] = useState(false);
+
+  // Opens or closes a form; the mode starts unselected every time.
+  const toggle = (form) => { setCert((c) => ({ ...c, mode: "" })); setOpen(open === form ? "" : form); };
+  const setMode = (mode) => setCert((c) => ({ ...c, mode }));
 
   const issueCert = async () => {
     setBusy(true);
@@ -277,7 +294,7 @@ function DocumentRow({ doc, checked, hasCertificate, hasLor, templates, onCheck,
   };
   const issueLor = async () => {
     setBusy(true);
-    const res = await adminIssueLorFor(doc._id, { issueDate: cert.issueDate, templateId: cert.lorTemplateId, keyAreas: cert.keyAreas, sendEmail: cert.sendEmail });
+    const res = await adminIssueLorFor(doc._id, { issueDate: cert.issueDate, templateId: cert.lorTemplateId, keyAreas: cert.keyAreas, mode: cert.mode, sendEmail: cert.sendEmail });
     setBusy(false);
     if (!res.ok) { onError(res); return; }
     setOpen("");
@@ -321,7 +338,7 @@ function DocumentRow({ doc, checked, hasCertificate, hasLor, templates, onCheck,
         </b>
         <span className="admin-row-meta">{doc.refNo} · {doc.old ? "issued before the registry — verified by ref no. + name, or the PDF" : `code ${doc.verifyCode} · ${doc.recipientEmail}${doc.hasAccount ? "" : " (no account)"}`}</span>
         <span className="admin-row-meta">
-          {doc.domain} · {period(doc)} · {doc.mode}{doc.college ? ` · ${doc.college}` : ""}
+          {doc.domain} · {period(doc)}{doc.mode ? ` · ${doc.mode}` : ""}{doc.college ? ` · ${doc.college}` : ""}
         </span>
         <span className="admin-row-meta">
           Issued {fmt(doc.issueDate)}{doc.issuedByEmail ? ` by ${doc.issuedByEmail}` : ""}{doc.templateName ? ` · template: ${doc.templateName}` : ""} · checked {doc.verifyCount} time{doc.verifyCount === 1 ? "" : "s"}
@@ -343,10 +360,10 @@ function DocumentRow({ doc, checked, hasCertificate, hasLor, templates, onCheck,
           </button>
         )}
         {doc.type === "offer_letter" && doc.status === "valid" && !doc.old && !hasCertificate && (
-          <button className="btn btn-ghost" onClick={() => setOpen(open === "certificate" ? "" : "certificate")}>Issue certificate</button>
+          <button className="btn btn-ghost" onClick={() => toggle("certificate")}>Issue certificate</button>
         )}
         {doc.type === "certificate" && doc.status === "valid" && !doc.old && !hasLor && (
-          <button className="btn btn-ghost" onClick={() => setOpen(open === "lor" ? "" : "lor")}>Issue LOR</button>
+          <button className="btn btn-ghost" onClick={() => toggle("lor")}>Issue LOR</button>
         )}
         {doc.status === "valid"
           ? <button className="btn btn-ghost admin-danger" onClick={() => setOpen(open === "revoke" ? "" : "revoke")}>Revoke</button>
@@ -359,7 +376,10 @@ function DocumentRow({ doc, checked, hasCertificate, hasLor, templates, onCheck,
             <Field label="End date (on the certificate) *"><input type="date" value={cert.endDate} onChange={(e) => setCert((c) => ({ ...c, endDate: e.target.value }))} /></Field>
             <Field label="Issue date"><input type="date" value={cert.issueDate} onChange={(e) => setCert((c) => ({ ...c, issueDate: e.target.value }))} /></Field>
           </div>
-          <TemplatePicker type="certificate" templates={templates} value={cert.templateId} onChange={(v) => setCert((c) => ({ ...c, templateId: v }))} />
+          <div className="admin-form-grid admin-form-grid--2">
+            <TemplatePicker type="certificate" templates={templates} value={cert.templateId} onChange={(v) => setCert((c) => ({ ...c, templateId: v }))} />
+            <ModePicker modes={modes} value={cert.mode} onChange={setMode} hint={cert.withLor ? "Printed on the certificate and LOR only if you choose one." : undefined} />
+          </div>
           <Field label="Key areas covered (one per line)" hint="Leave empty to use the template's key areas.">
             <textarea rows={4} value={cert.keyAreas} onChange={(e) => setCert((c) => ({ ...c, keyAreas: e.target.value }))} />
           </Field>
@@ -384,6 +404,7 @@ function DocumentRow({ doc, checked, hasCertificate, hasLor, templates, onCheck,
           <div className="admin-form-grid admin-form-grid--2">
             <Field label="Issue date"><input type="date" value={cert.issueDate} onChange={(e) => setCert((c) => ({ ...c, issueDate: e.target.value }))} /></Field>
             <TemplatePicker type="lor" templates={templates} value={cert.lorTemplateId} onChange={(v) => setCert((c) => ({ ...c, lorTemplateId: v }))} />
+            <ModePicker modes={modes} value={cert.mode} onChange={setMode} />
           </div>
           <Field label="Key areas of work (one per line)" hint="Leave empty to use the certificate's key areas, else the template's.">
             <textarea rows={3} value={cert.keyAreas} onChange={(e) => setCert((c) => ({ ...c, keyAreas: e.target.value }))} />
@@ -428,7 +449,8 @@ function IssueForm({ modes, templates, onIssued, onError }) {
     setBusy(false);
     if (!res.ok) { setErr(res.error || "Could not issue it."); if (!getAdminToken()) onError(res); return; }
     onIssued(res);
-    setForm((f) => ({ ...BLANK, type: f.type, templateId: f.templateId, sendEmail: f.sendEmail, withLor: f.withLor, lorTemplateId: f.lorTemplateId, mode: f.mode, issueDate: f.issueDate, domain: f.domain, startDate: f.startDate, endDate: f.endDate }));
+    // Kept for the next student — except the mode, which is chosen for each document.
+    setForm((f) => ({ ...BLANK, type: f.type, templateId: f.templateId, sendEmail: f.sendEmail, withLor: f.withLor, lorTemplateId: f.lorTemplateId, issueDate: f.issueDate, domain: f.domain, startDate: f.startDate, endDate: f.endDate }));
   };
 
   const isOffer = form.type === "offer_letter";
@@ -450,9 +472,8 @@ function IssueForm({ modes, templates, onIssued, onError }) {
         <Field label="Enrollment no."><input maxLength={60} value={form.enrollmentNumber} onChange={set("enrollmentNumber")} /></Field>
         <Field label="Domain *"><input required maxLength={120} value={form.domain} onChange={set("domain")} placeholder="e.g. Web Development" /></Field>
         <Field label="Position"><input maxLength={150} value={form.position} onChange={set("position")} placeholder={form.domain ? `${form.domain} Intern` : "Domain + Intern"} /></Field>
-        <Field label="Mode" hint="Printed only by a template of yours that uses it.">
-          <select value={form.mode} onChange={set("mode")}>{modes.map((m) => <option key={m}>{m}</option>)}</select>
-        </Field>
+        <ModePicker modes={modes} value={form.mode} onChange={(mode) => { setErr(""); setForm((f) => ({ ...f, mode })); }}
+          hint={form.type === "certificate" && form.withLor ? "Printed on the certificate and LOR only if you choose one." : undefined} />
         <Field label="Start date *"><input required type="date" value={form.startDate} onChange={set("startDate")} /></Field>
         {!isOffer && <Field label="End date *"><input required type="date" value={form.endDate} onChange={set("endDate")} /></Field>}
         <Field label="Duration" hint="Printed only by a template of yours that uses it."><input maxLength={40} value={form.durationLabel} onChange={set("durationLabel")} placeholder={isOffer ? "e.g. 3 Months (optional)" : "Worked out from the dates"} /></Field>
@@ -488,7 +509,7 @@ function IssueForm({ modes, templates, onIssued, onError }) {
 function BulkIssue({ modes, templates, onDone, onError, onZip }) {
   const fileRef = useRef(null);
   const [file, setFile] = useState(null);
-  const [opts, setOpts] = useState({ type: "offer_letter", templateId: "", issueDate: todayIso(), mode: "Online (Remote)", sendEmail: true, withLor: true, lorTemplateId: "" });
+  const [opts, setOpts] = useState({ type: "offer_letter", templateId: "", issueDate: todayIso(), mode: "", sendEmail: true, withLor: true, lorTemplateId: "" });
   const [check, setCheck] = useState(null);
   const [result, setResult] = useState(null);
   const [busy, setBusy] = useState("");
@@ -520,7 +541,7 @@ function BulkIssue({ modes, templates, onDone, onError, onZip }) {
 
   const issueAll = async () => {
     if (!check || !check.ready || busy) return;
-    if (!window.confirm(`Issue ${check.ready} ${KIND_NAME[opts.type]}${check.ready === 1 ? "" : "s"}${opts.type === "certificate" && opts.withLor ? ", each with its Letter of Recommendation" : ""}? Each gets the next reference no. — this can't be undone, only revoked.`)) return;
+    if (!window.confirm(`Issue ${check.ready} ${KIND_NAME[opts.type]}${check.ready === 1 ? "" : "s"}${opts.type === "certificate" && opts.withLor ? ", each with its Letter of Recommendation" : ""}${opts.mode === "sheet" ? ", with the mode from each row's Mode column" : opts.mode ? `, with the mode "${opts.mode}"` : ""}? Each gets the next reference no. — this can't be undone, only revoked.`)) return;
     setBusy("issue");
     const all = [];
     let stopped = "";
@@ -532,6 +553,8 @@ function BulkIssue({ modes, templates, onDone, onError, onZip }) {
     }
     setProgress(null);
     setBusy("");
+    // Chosen again for the next sheet — unless this one still has to be finished.
+    if (!stopped) setOpts((o) => ({ ...o, mode: "" }));
     setErr(stopped);
     setCheck(null);
     setResult(all);
@@ -553,7 +576,7 @@ function BulkIssue({ modes, templates, onDone, onError, onZip }) {
     <div className="admin-form">
       <h3 style={{ margin: "0 0 10px" }}>Issue from Excel</h3>
       <p className="form-note" style={{ margin: "0 0 12px" }}>
-        Columns: <b>Name, Email, Domain, Start Date</b> and, for certificates and LORs, <b>End Date</b> (needed); College, Enrollment No., Position, Duration, Mode, Stipend, Key Areas (optional). The standard wording doesn't print Mode, Duration or Stipend.
+        Columns: <b>Name, Email, Domain, Start Date</b> and, for certificates and LORs, <b>End Date</b> (needed); College, Enrollment No., Position, Duration, Mode, Stipend, Key Areas (optional). The standard wording doesn't print Duration or Stipend; a Mode column is used only if you choose that under Mode.
         Dates as Excel dates or DD/MM/YYYY. The file is checked first; nothing is issued until you confirm. Rows already issued are skipped, so the same file can be uploaded again.
       </p>
       <div className="admin-form-grid">
@@ -566,9 +589,9 @@ function BulkIssue({ modes, templates, onDone, onError, onZip }) {
         </Field>
         <TemplatePicker type={opts.type} templates={templates} value={opts.templateId} onChange={(v) => setOpts((o) => ({ ...o, templateId: v }))} />
         <Field label="Issue date"><input type="date" value={opts.issueDate} onChange={setOpt("issueDate")} /></Field>
-        <Field label="Mode (if no column)">
-          <select value={opts.mode} onChange={setOpt("mode")}>{modes.map((m) => <option key={m}>{m}</option>)}</select>
-        </Field>
+        <ModePicker modes={modes} value={opts.mode} onChange={(mode) => setOpt("mode")({ target: { value: mode } })} hint="Printed on every document of the sheet only if you choose one.">
+          <option value="sheet">As in the sheet's Mode column</option>
+        </ModePicker>
       </div>
       {opts.type === "certificate" && (
         <>
@@ -605,7 +628,7 @@ function BulkIssue({ modes, templates, onDone, onError, onZip }) {
               <div className="admin-row" key={r.line}>
                 <div className="admin-row-main">
                   <b>Row {r.line}: {r.name || "(no name)"}</b>
-                  <span className="admin-row-meta">{r.email} · {r.domain} · {period(r)}{r.college ? ` · ${r.college}` : ""}</span>
+                  <span className="admin-row-meta">{r.email} · {r.domain} · {period(r)}{r.mode ? ` · ${r.mode}` : ""}{r.college ? ` · ${r.college}` : ""}</span>
                   {r.problems.length > 0 && <span className="form-error" style={{ margin: 0 }}>{r.problems.join(" ")}</span>}
                 </div>
               </div>
@@ -736,8 +759,9 @@ function TemplatePicker({ type, value, onChange, templates, label = "Template" }
   );
 }
 
-function TemplatesPanel({ data, onSaved, onError }) {
+function TemplatesPanel({ data, modes, onSaved, onError }) {
   const [editing, setEditing] = useState(null); // the form, or null
+  const [previewMode, setPreviewMode] = useState("");
   const [busy, setBusy] = useState("");
   const [err, setErr] = useState("");
   const bodyRef = useRef(null);
@@ -745,12 +769,13 @@ function TemplatesPanel({ data, onSaved, onError }) {
 
   const startNew = (from) => {
     setErr("");
+    setPreviewMode("");
     setEditing({
       id: null, type: from.type, name: from.builtIn ? "" : `${from.name} (copy)`, domains: "", title: from.title || "",
       body: from.body, keyAreas: from.keyAreas || "", isDefault: false,
     });
   };
-  const startEdit = (t) => { setErr(""); setEditing({ id: t._id, type: t.type, name: t.name, domains: t.domains, title: t.title, body: t.body, keyAreas: t.keyAreas, isDefault: t.isDefault }); };
+  const startEdit = (t) => { setErr(""); setPreviewMode(""); setEditing({ id: t._id, type: t.type, name: t.name, domains: t.domains, title: t.title, body: t.body, keyAreas: t.keyAreas, isDefault: t.isDefault }); };
   const set = (k) => (e) => { setErr(""); const v = e.target.type === "checkbox" ? e.target.checked : e.target.value; setEditing((f) => ({ ...f, [k]: v })); };
 
   const insert = (token) => {
@@ -766,7 +791,7 @@ function TemplatesPanel({ data, onSaved, onError }) {
   const preview = async () => {
     setBusy("preview");
     setErr("");
-    const res = await adminPreviewDocTemplate({ type: editing.type, title: editing.title, body: editing.body, keyAreas: editing.keyAreas });
+    const res = await adminPreviewDocTemplate({ type: editing.type, title: editing.title, body: editing.body, keyAreas: editing.keyAreas, sample: { mode: previewMode } });
     setBusy("");
     if (!res.ok) { setErr(res.error); if (!getAdminToken()) onError(res); return; }
     const url = URL.createObjectURL(res.blob);
@@ -835,6 +860,8 @@ function TemplatesPanel({ data, onSaved, onError }) {
           <summary className="form-note" style={{ cursor: "pointer" }}>How to format the text</summary>
           <ul className="dash-list">{SYNTAX.map(([k, v]) => <li key={k}><code>{k}</code> — {v}</li>)}</ul>
         </details>
+        <ModePicker modes={modes} value={previewMode} onChange={setPreviewMode} label="Mode in the preview"
+          hint="Only for the preview: the mode is chosen when a document is issued. If the text has no {mode}, it is added by itself." />
         {err && <p className="form-error">{err}</p>}
         <div className="admin-actions">
           <button className="btn btn-ghost" disabled={!!busy} onClick={preview}>{busy === "preview" ? "Making preview…" : "Preview PDF"}</button>
