@@ -594,8 +594,8 @@ describe("offer letters have no end date", () => {
     expect(mailer.sendIssuedDocumentEmail.mock.calls.pop()[0].docs[0].period).toBe("From 15 December 2026");
   });
 
-  it("says who was selected for which position and from when — no mode, duration or pay, even when entered", async () => {
-    const res = await issue(open({ recipientEmail: "open2@example.com", recipientName: "Open Two", position: "AI/ML Intern", durationLabel: "3 Months", mode: "Hybrid", stipend: "INR 5,000 per month" }));
+  it("says who was selected for which position and from when — no duration or pay, even when entered, and no mode unless chosen", async () => {
+    const res = await issue(open({ recipientEmail: "open2@example.com", recipientName: "Open Two", position: "AI/ML Intern", durationLabel: "3 Months", stipend: "INR 5,000 per month" }));
     const { title, body } = JSON.parse((await prisma.issuedDocument.findUnique({ where: { id: res.body.document._id } })).content);
     expect(title).toBe("OFFER LETTER");
     expect(body).toContain("you have been selected for the position of **AI/ML Intern** at CRIX Technology, starting from **15 December 2026**. This offer is extended to **Open Two**, a student of **ABC Institute** (Enrollment No. **220090107001**). We");
@@ -617,7 +617,7 @@ describe("offer letters have no end date", () => {
   });
 
   it("certificates and LORs give the position and dates, also without mode or duration", async () => {
-    const res = await issue(open({ type: "certificate", recipientEmail: "open9@example.com", recipientName: "Open Nine", position: "AI/ML Intern", mode: "Hybrid" }));
+    const res = await issue(open({ type: "certificate", recipientEmail: "open9@example.com", recipientName: "Open Nine", position: "AI/ML Intern" }));
     const cert = await bodyOf(res.body.document._id);
     expect(cert).toContain("has successfully completed an internship as **AI/ML Intern** at CRIX Technology, from **15 December 2026** to **14 March 2027**.");
     expect(cert).toContain("**Period:** 15 December 2026 to 14 March 2027");
@@ -655,6 +655,138 @@ describe("offer letters have no end date", () => {
       .set("Content-Type", "application/octet-stream").send(Buffer.from("Name,Email,Domain,Start Date\r\nSheet Open,so@example.com,Open Ended,15/12/2026"));
     expect((await up("offer_letter")).body).toMatchObject({ ok: true, ready: 1 });
     expect((await up("certificate")).body.error).toMatch(/End Date/);
+  });
+});
+
+describe("mode: only when the admin chooses one", () => {
+  beforeAll(() => prisma.documentTemplate.deleteMany());
+  const MODES = ["Online (Remote)", "Offline (On-site)", "Hybrid"];
+  const d = (over = {}) => offer({ domain: "Cloud Ops", sendEmail: false, ...over });
+  const stored = (id) => prisma.issuedDocument.findUnique({ where: { id } });
+  const bodyOf = async (id) => JSON.parse((await stored(id)).content).body;
+  const seen = async (doc) => (await request(app).get(`/api/documents/verify/${doc.verifyCode}`)).body.document;
+  // The text drawn in a PDF: the issued ones are encrypted, so the same details are drawn without the lock.
+  const drawn = async (id) => {
+    const { Writer } = docs._test;
+    const lines = [];
+    const spy = jest.spyOn(Writer.prototype, "writeRuns").mockImplementation((runs) => { lines.push(runs.map((x) => x.text).join("")); });
+    try { await docs.buildPdf(await stored(id), { signature: null, stamp: null }); } finally { spy.mockRestore(); }
+    return lines.join(" ");
+  };
+  const n = (() => { let i = 0; return () => { i += 1; return { recipientEmail: `mode${i}@example.com`, recipientName: `Test Person ${"abcdefghijklmnopqrstuvwxyz"[i]}` }; }; })();
+
+  it.each([["offer_letter", MODES[0]], ["certificate", MODES[1]], ["lor", MODES[2]]])("%s: not chosen = not mentioned anywhere; chosen = printed, stored and shown on /verify", async (type, mode) => {
+    const none = (await issue(d({ ...n(), type, withLor: false }))).body.document;
+    expect(none).toMatchObject({ mode: "", intact: true });
+    expect(await bodyOf(none._id)).not.toMatch(/\bmode\b|online|remote|on-site|hybrid/i);
+    expect(await drawn(none._id)).not.toMatch(/\bmode\b|online|remote|on-site|hybrid/i);
+    expect(await seen(none)).toMatchObject({ result: "genuine", mode: "" });
+
+    const doc = (await issue(d({ ...n(), type, mode, withLor: false }))).body.document;
+    expect(doc).toMatchObject({ mode, intact: true });
+    const line = type === "lor" ? `The mode of the internship was **${mode}**.` : `**Mode:** ${mode}`;
+    expect((await bodyOf(doc._id)).split(line)).toHaveLength(2); // once
+    expect(await drawn(doc._id)).toContain(line.replace(/\*\*/g, ""));
+    expect(await seen(doc)).toMatchObject({ result: "genuine", mode, durationLabel: "" });
+  });
+
+  it("without a mode the wording is what it was before; with one, only the mode is added", async () => {
+    const { BUILT_IN, fillTemplate } = require("../src/utils/documentTemplates");
+    for (const type of ["offer_letter", "certificate", "lor"]) {
+      const { value } = docs.validateInput(d({ type }));
+      const old = { ...BUILT_IN[type], body: BUILT_IN[type].body.replace("**Mode:** {mode}\n", "").replace(/\[mode:[^\]]*\]/, "") };
+      expect(old.body).not.toMatch(/\{mode/);
+      const before = fillTemplate(old, docs.placeholderValues(value)).body;
+      expect(fillTemplate(BUILT_IN[type], docs.placeholderValues(value)).body).toBe(before);
+      for (const mode of MODES) {
+        const after = fillTemplate(BUILT_IN[type], docs.placeholderValues({ ...value, mode })).body;
+        expect(after).not.toBe(before);
+        expect(after.replace(`**Mode:** ${mode}\n`, "").replace(` The mode of the internship was **${mode}**.`, "")).toBe(before);
+      }
+    }
+  });
+
+  it("refuses a mode that isn't on the list", async () => {
+    const res = await issue(d({ ...n(), mode: "Work from moon" }));
+    expect(res.status).toBe(400);
+    expect(res.body.error).toMatch(/Mode must be one of/);
+  });
+
+  it("isn't copied from an offer letter or certificate: chosen again for each document", async () => {
+    const o = (await issue(d({ ...n(), mode: "Hybrid" }))).body.document;
+    const post = (id, what, body) => asAdmin(request(app).post(`/api/admin/documents/${id}/${what}`)).send({ sendEmail: false, ...body });
+    const c1 = (await post(o._id, "certificate", { endDate: "2027-03-14" })).body;
+    expect([c1.document.mode, c1.lor.mode]).toEqual(["", ""]);
+    await asAdmin(request(app).post(`/api/admin/documents/${c1.lor._id}/revoke`)).send({ reason: "test" });
+    const lor = (await post(c1.document._id, "lor", { mode: "Offline (On-site)" })).body.document;
+    expect(await bodyOf(lor._id)).toContain("**Offline (On-site)**");
+    // A certificate and the LOR issued with it both carry the mode chosen for them.
+    const both = (await issue(d({ ...n(), type: "certificate", mode: "Hybrid" }))).body;
+    expect([both.document.mode, both.lor.mode]).toEqual(["Hybrid", "Hybrid"]);
+    expect(await bodyOf(both.lor._id)).toContain("The mode of the internship was **Hybrid**.");
+  });
+
+  it("is added to an own template that doesn't mention it; one that needs it says so", async () => {
+    const save = (domains, body, type = "offer_letter") => asAdmin(request(app).post("/api/admin/documents/templates")).send({ type, name: domains, domains, body });
+    const bodyFor = async (domain, over) => bodyOf((await issue(d({ ...n(), domain, withLor: false, ...over }))).body.document._id);
+    await save("Labels", "Hi {domain}.\n## Details\n- **Position:** {position}\n- **Start:** {start_date}\n1. **Conduct:** Be kind.");
+    expect(await bodyFor("Labels", { mode: "Hybrid" })).toBe("Hi Labels.\n## Details\n- **Position:** Labels Intern\n- **Start:** 15 December 2026\n- **Mode:** Hybrid\n1. **Conduct:** Be kind.");
+    expect(await bodyFor("Labels", {})).not.toMatch(/mode/i);
+    await save("Prose", "> You join {domain} on {start_date}.\nBye.");
+    expect(await bodyFor("Prose", { mode: "Hybrid" })).toBe("> You join Prose on 15 December 2026. The mode of the internship is **Hybrid**.\nBye.");
+    await save("Bare", "Welcome!", "certificate");
+    expect(await bodyFor("Bare", { mode: "Hybrid", type: "certificate" })).toBe("Welcome!\n\nThe mode of the internship was **Hybrid**.");
+    // Mentioned by the template itself: not added twice, and no gap left without one.
+    await save("Own", "For {an_internship}.");
+    expect(await bodyFor("Own", { mode: "Hybrid" })).toBe("For a hybrid internship.");
+    expect(await bodyFor("Own", {})).toBe("For an internship.");
+    await save("Needs", "It is held {mode_word}.");
+    const refused = await issue(d({ ...n(), domain: "Needs" }));
+    expect(refused.status).toBe(400);
+    expect(refused.body.error).toMatch(/"Needs" needs a mode/);
+  });
+
+  it("the preview follows the chosen mode, and checks it", async () => {
+    const { Writer } = docs._test;
+    const preview = async (mode) => {
+      const lines = [];
+      const spy = jest.spyOn(Writer.prototype, "writeRuns").mockImplementation((runs) => { lines.push(runs.map((x) => x.text).join("")); });
+      const res = await asAdmin(request(app).post("/api/admin/documents/templates/preview")).send({ type: "offer_letter", body: "You start on {start_date}.", sample: { mode } });
+      spy.mockRestore();
+      return { status: res.status, text: lines.join(" ") };
+    };
+    expect((await preview("")).text).not.toMatch(/mode/i);
+    expect((await preview("Hybrid")).text).toContain("The mode of the internship is Hybrid.");
+    expect((await preview("Elsewhere")).status).toBe(400);
+  });
+
+  it("a sheet: its Mode column counts only when chosen, or one mode is used for every row", async () => {
+    const up = (lines, options) => asAdmin(request(app).post(`/api/admin/documents/bulk?options=${encodeURIComponent(JSON.stringify({ type: "offer_letter", sendEmail: false, ...options }))}`))
+      .set("Content-Type", "application/octet-stream").send(Buffer.from(lines.join("\r\n")));
+    const sheet = ["Name,Email,Domain,Start Date,Mode", "Sheet Ma,ma@example.com,Cloud Ops,01/02/2027,Hybrid", "Sheet Mb,mb@example.com,Cloud Ops,01/02/2027,"];
+    const modes = async (options) => (await up(sheet, options)).body.rows.map((r) => r.mode);
+    expect(await modes({})).toEqual(["", ""]);
+    expect(await modes({ mode: "Online (Remote)" })).toEqual(["Online (Remote)", "Online (Remote)"]);
+    expect(await modes({ mode: "sheet" })).toEqual(["Hybrid", ""]);
+    expect((await up(sheet, { mode: "Nope" })).status).toBe(400);
+    expect((await up(sheet.map((l) => l.split(",").slice(0, 4).join(",")), { mode: "sheet" })).body.error).toMatch(/no Mode column/);
+    const out = (await up(sheet, { mode: "sheet", commit: true })).body.results;
+    expect(await bodyOf(out[0].document._id)).toContain("**Mode:** Hybrid");
+    expect(await bodyOf(out[1].document._id)).not.toMatch(/\bmode\b/i);
+  });
+
+  it("a document issued earlier, with a mode it never printed, stays as it was", async () => {
+    const v = docs.validateInput(d({ ...n(), mode: "Online (Remote)" })).value;
+    const { BUILT_IN, fillTemplate } = require("../src/utils/documentTemplates");
+    const details = {
+      ...v, serial: 90001, refNo: "CRIX/INT/2026/12/90001", verifyCode: docs.generateVerifyCode(), signatoryName: "A", signatoryTitle: "B", templateName: "Built-in offer letter",
+      content: JSON.stringify(fillTemplate(BUILT_IN.offer_letter, docs.placeholderValues({ ...v, mode: "" }))),
+    };
+    const pdf = Buffer.from("%PDF-1.7 earlier");
+    const contentHash = docs.sha256(docs.canonicalContent(details));
+    const row = await prisma.issuedDocument.create({ data: { ...details, pdf, contentHash, pdfSha256: docs.sha256(pdf), signature: docs.signRecord(contentHash, docs.sha256(pdf)) } });
+    expect(await seen(row)).toMatchObject({ result: "genuine", mode: "" });
+    expect(await drawn(row.id)).not.toMatch(/\bmode\b/i);
   });
 });
 

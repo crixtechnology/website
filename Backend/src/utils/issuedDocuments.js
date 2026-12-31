@@ -42,6 +42,7 @@ const TYPE_LABELS = { offer_letter: "Offer Letter", certificate: "Certificate of
 const TYPE_CODES = { offer_letter: "INT", certificate: "CERT", lor: "LOR" };
 // In file names and the zip's folders.
 const KIND_FILE = { offer_letter: "Offer Letter", certificate: "Certificate", lor: "Letter of Recommendation" };
+// Printed only when the admin chooses one; "" = the document doesn't mention it.
 const MODES = ["Online (Remote)", "Offline (On-site)", "Hybrid"];
 const counterName = (type) => `document_${TYPE_CODES[type]}`;
 
@@ -198,7 +199,7 @@ function durationAdjective(label) {
   const m = /^(\d+)\s*(day|week|month|year)s?$/i.exec(String(label).trim());
   return m ? `${m[1]}-${m[2].toLowerCase()}` : String(label).trim().toLowerCase();
 }
-const modeWord = (mode) => (/^offline/i.test(mode) ? "on-site" : /^hybrid/i.test(mode) ? "hybrid" : "online");
+const modeWord = (mode) => (!mode ? "" : /^offline/i.test(mode) ? "on-site" : /^hybrid/i.test(mode) ? "hybrid" : "online");
 
 // ---------------------------------------------------------------------------
 // Codes, keys and the signature.
@@ -710,7 +711,7 @@ function validateInput(input = {}) {
     enrollmentNumber: normName(input.enrollmentNumber),
     domain: normName(input.domain),
     position: normName(input.position),
-    mode: normName(input.mode) || MODES[0],
+    mode: normName(input.mode), // never assumed: empty = not mentioned
     stipend: normName(input.stipend),
     keyAreas: String(input.keyAreas || "").trim(),
   };
@@ -722,7 +723,7 @@ function validateInput(input = {}) {
   if (/^\d(\.\d+)?E\+?\d+$/i.test(v.enrollmentNumber)) errors.push(`Enrollment no. was shortened by Excel to ${v.enrollmentNumber}: format that column as Text and type the number again.`);
   if (!v.domain) errors.push("Domain is missing.");
   if (!v.position && v.domain) v.position = `${v.domain} Intern`;
-  if (!MODES.includes(v.mode)) errors.push(`Mode must be one of: ${MODES.join(", ")}.`);
+  if (v.mode && !MODES.includes(v.mode)) errors.push(`Mode must be one of: ${MODES.join(", ")}.`);
   v.startDate = parseDate(input.startDate);
   // An offer letter has no end date; one in an Excel sheet is ignored.
   v.endDate = type === "offer_letter" ? null : parseDate(input.endDate);
@@ -767,16 +768,31 @@ function placeholderValues(v) {
     domain: v.domain,
     position: v.position,
     mode: v.mode,
-    mode_word: modeWord(v.mode),
+    mode_word: mode,
     duration: v.durationLabel,
     a_duration: aDuration,
-    an_internship: `${aDuration || (/^[aeiou]/.test(mode) ? "an" : "a")} ${mode} internship`,
+    an_internship: [aDuration || (/^[aeiou]/.test(mode || "internship") ? "an" : "a"), mode, "internship"].filter(Boolean).join(" "),
     start_date: fmtDate(v.startDate),
     end_date: fmtDate(v.endDate),
     issue_date: fmtDate(v.issueDate),
     stipend: v.type === "offer_letter" ? v.stipend || "" : "",
     company_email: COMPANY.email,
   };
+}
+
+// A template filled in for one document: { content } or { error }. Duration and
+// mode are optional: refuse rather than silently lose a sentence of the admin's
+// own wording that needs one.
+function fillFor(template, v, keyAreas) {
+  const values = placeholderValues(v);
+  const lost = [];
+  const content = templates.fillTemplate(templates.withMode(template, values), values, keyAreas, (line, names) => {
+    const what = names.some((n) => n === "duration" || n === "a_duration") ? "duration" : names.some((n) => n === "mode" || n === "mode_word") ? "mode" : "";
+    if (what) lost.push({ what, line: line.trim() });
+  });
+  if (!lost.length) return { content };
+  const [{ what, line }] = lost;
+  return { error: `The template${template.name ? ` "${template.name}"` : ""} needs a ${what} in: "${line.slice(0, 90)}…". ${what === "mode" ? "Choose a mode" : "Enter the duration"}, or put that part of the template in [${what}: …] so it can be left out.` };
 }
 
 // Emails documents to their student — in ONE email when several were issued
@@ -858,17 +874,8 @@ async function issueOne(input, { admin, offerLetterId = null, sendEmail = true }
     const certTpl = (await templates.pickTemplate("certificate", v.domain, "")).template;
     if (certTpl && certTpl.id && certTpl.keyAreas) keyAreas = certTpl.keyAreas;
   }
-  // An offer letter's duration is optional: refuse rather than silently lose a
-  // sentence of the admin's own wording that needs it.
-  const lost = [];
-  const filled = templates.fillTemplate(picked.template, placeholderValues(v), keyAreas,
-    (line, names) => { if (names.some((n) => n === "duration" || n === "a_duration")) lost.push(line.trim()); });
-  if (lost.length) {
-    return {
-      status: 400,
-      error: `The template "${picked.template.name}" needs a duration in: "${lost[0].slice(0, 90)}…". Enter the duration, or put that part of the template in [duration: …] so it can be left out.`,
-    };
-  }
+  const filled = fillFor(picked.template, v, keyAreas);
+  if (filled.error) return { error: filled.error, status: 400 };
   const settings = await getDocumentSettings();
   const user = await prisma.user.findUnique({ where: { email: v.recipientEmail }, select: { id: true } });
   const name = counterName(v.type);
@@ -890,7 +897,7 @@ async function issueOne(input, { admin, offerLetterId = null, sendEmail = true }
           signatoryName: settings.signatoryName,
           signatoryTitle: settings.signatoryTitle,
           templateName: picked.template.name,
-          content: JSON.stringify(filled),
+          content: JSON.stringify(filled.content),
         };
         const pdf = await buildPdf(details, settings);
         const pdfSha256 = sha256(pdf);
@@ -953,7 +960,8 @@ async function ensurePlainPdf(id) {
   const settings = { signature: null, stamp: null };
   const content = row.content
     ? JSON.parse(row.content)
-    : templates.fillTemplate(templates.BUILT_IN[row.type], placeholderValues(row), row.keyAreas);
+    // (Their mode was stored without being asked for, so it isn't printed.)
+    : templates.fillTemplate(templates.BUILT_IN[row.type], placeholderValues({ ...row, mode: "" }), row.keyAreas);
   const pdf = await buildPdf({ ...row, content }, settings);
   const plainSha256 = sha256(pdf);
   // Only the first of two simultaneous requests stores its copy.
@@ -984,6 +992,8 @@ async function previewPdf(templateInput, sample = {}) {
     ...Object.fromEntries(Object.entries(sample || {}).filter(([, x]) => typeof x === "string")),
   });
   if (errors.length) return { error: errors.join(" ") };
+  const filled = fillFor(t.value, v, v.keyAreas);
+  if (filled.error) return { error: filled.error };
   const settings = await getDocumentSettings();
   const details = {
     ...v,
@@ -991,7 +1001,7 @@ async function previewPdf(templateInput, sample = {}) {
     verifyCode: "0000000000",
     signatoryName: settings.signatoryName,
     signatoryTitle: settings.signatoryTitle,
-    content: templates.fillTemplate(t.value, placeholderValues(v), v.keyAreas),
+    content: filled.content,
   };
   return { pdf: await buildPdf(details, settings, { preview: true }) };
 }
